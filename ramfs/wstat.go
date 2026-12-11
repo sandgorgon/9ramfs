@@ -33,6 +33,10 @@ const (
 //     times.
 //   - Gid changes the group.
 //
+// With CheckPerm, renaming needs write permission in the directory,
+// changing the length needs write permission on the file, and only the
+// owner can change the mode, the times or the group.
+//
 // Type, Dev, Qid, Uid and Muid cannot be changed, but a value equal to
 // the current one is accepted as no change, so a client can send back
 // a stat it read with only some fields edited. Zero values for Type,
@@ -84,6 +88,22 @@ func (f *file) WStat(ctx context.Context, st p9.Stat) error {
 	if rename {
 		var err error
 		if replaced, err = checkRename(f.fs, n, st.Name); err != nil {
+			return err
+		}
+		if err := f.fs.check(n.parent, f.user, permWrite); err != nil {
+			return err
+		}
+	}
+	if st.Length != keepLength && st.Length != uint64(n.length()) {
+		if err := f.fs.check(n, f.user, permWrite); err != nil {
+			return err
+		}
+	}
+	if st.Mode != keepMode && st.Mode&permBits != n.perm ||
+		st.Mtime != keepTime && st.Mtime != n.mtime ||
+		st.Atime != keepTime && st.Atime != n.atime.Load() ||
+		st.Gid != "" && st.Gid != n.gid {
+		if err := f.fs.checkOwner(n, f.user); err != nil {
 			return err
 		}
 	}

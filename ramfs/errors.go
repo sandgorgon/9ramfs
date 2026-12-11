@@ -40,6 +40,8 @@ var (
 	ErrWstatField = &Error{"wstat cannot change this field", syscall.EPERM}
 	ErrDirMode    = &Error{"cannot change a file into a directory or back", syscall.EINVAL}
 	ErrDirLength  = &Error{"cannot set the length of a directory", syscall.EISDIR}
+	ErrPerm       = &Error{"permission denied", syscall.EACCES}
+	ErrNotOwner   = &Error{"not the owner", syscall.EPERM}
 	ErrNoSpace    = &Error{"file system full", syscall.ENOSPC}
 	ErrTooMany    = &Error{"too many files", syscall.ENOSPC}
 )

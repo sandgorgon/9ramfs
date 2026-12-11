@@ -24,6 +24,9 @@
 //   - Options can limit the total bytes of file data and the number of
 //     files; going over either is an error with errno ENOSPC, and a
 //     file removed while open counts until its last fid closes it.
+//   - Permission bits are kept, and with Options.CheckPerm enforced as
+//     on Plan 9. There is no group database: a user's only group is
+//     the one with their own name.
 //   - A fid cannot be used to create once it is open. 9P2000 also
 //     forbids opening a fid twice and walking from an open fid; this
 //     server allows both, because 9-family clients do them (see
@@ -78,6 +81,11 @@ type Options struct {
 	// are still open. A create or seed that would go over it fails
 	// with ErrTooMany. 0 means no limit.
 	MaxFiles int
+
+	// CheckPerm enforces permission bits the way Plan 9 file servers
+	// do (see FS.allowed). Off, every user may do anything; owners,
+	// groups and modes are still kept and shown.
+	CheckPerm bool
 }
 
 // FS is an in-memory filesystem. Make one with New; it is safe for
@@ -87,6 +95,7 @@ type FS struct {
 	now      func() time.Time
 	maxBytes int64
 	maxFiles int
+	perm     bool
 
 	// mu guards the whole tree (every node field except atime),
 	// nextPath and the usage counters.
@@ -99,7 +108,7 @@ type FS struct {
 
 // New returns a filesystem holding an empty root directory.
 func New(o Options) *FS {
-	fs := &FS{identity: o.Identity, now: o.Now, maxBytes: o.MaxBytes, maxFiles: o.MaxFiles}
+	fs := &FS{identity: o.Identity, now: o.Now, maxBytes: o.MaxBytes, maxFiles: o.MaxFiles, perm: o.CheckPerm}
 	if fs.now == nil {
 		fs.now = time.Now
 	}
@@ -119,6 +128,50 @@ func (fs *FS) Usage() (bytes int64, files int) {
 	fs.mu.RLock()
 	defer fs.mu.RUnlock()
 	return fs.bytes, fs.files
+}
+
+// Permission bits, as in the "other" triple of a mode.
+const (
+	permRead  = 4
+	permWrite = 2
+	permExec  = 1
+)
+
+// allowed reports whether user may access n as need (a set of
+// permRead, permWrite and permExec), when CheckPerm is on. As in Plan
+// 9, the "other" bits apply to everyone, the owner bits to the owner
+// and the group bits to members of the group. There is no group
+// database, so a user is a member only of the group with their own
+// name. The caller holds mu.
+func (fs *FS) allowed(n *node, user string, need p9.Mode) bool {
+	if !fs.perm {
+		return true
+	}
+	have := n.perm & 7
+	if user == n.uid {
+		have |= n.perm >> 6 & 7
+	}
+	if user == n.gid {
+		have |= n.perm >> 3 & 7
+	}
+	return have&need == need
+}
+
+// check is allowed as an error. The caller holds mu.
+func (fs *FS) check(n *node, user string, need p9.Mode) error {
+	if !fs.allowed(n, user, need) {
+		return ErrPerm
+	}
+	return nil
+}
+
+// checkOwner reports whether user may change n's mode, times or group:
+// only its owner can, when CheckPerm is on. The caller holds mu.
+func (fs *FS) checkOwner(n *node, user string) error {
+	if fs.perm && user != n.uid {
+		return ErrNotOwner
+	}
+	return nil
 }
 
 // checkNewNode reports whether one more node fits under MaxFiles. The
@@ -205,6 +258,17 @@ type node struct {
 }
 
 func (n *node) isDir() bool { return n.kids != nil }
+
+// length is n's length as stat reports it.
+func (n *node) length() int {
+	switch {
+	case n.isDir():
+		return 0
+	case n.symlink:
+		return len(n.target)
+	}
+	return len(n.data)
+}
 
 // newNode makes a node under parent (nil for the root) and links it
 // in. Callers check MaxFiles with checkNewNode first. The caller holds
