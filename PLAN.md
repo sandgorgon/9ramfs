@@ -386,7 +386,18 @@ test `Test9shDashC` covers both.
      bad offset or with a too-small count returned an untyped server
      error; ramfs now encodes directory reads itself and returns
      `ErrDirSeek`/`ErrDirBuffer`.
-   - A fuzz test that drives random op sequences against a simple model.
+   - Model test: **done.** `ramfs/model_test.go` applies the same op
+     sequence (walk, create, open with OTRUNC/ORCLOSE, read, write,
+     wstat name/length/mode, remove, clunk, stat on four fid slots) to
+     ramfs and to a small independent model, comparing every error by
+     identity, read results and stat, then the whole tree, the usage
+     counters and `checkTree`. Limits vary per sequence. `FuzzModel` is
+     the fuzz target; `TestModel` runs 3000 random sequences on every
+     `go test` and requires each notable outcome (ORCLOSE removal,
+     rename over an entry, write to a removed open file, DMAPPEND,
+     ErrLocked, ErrNoSpace, ErrTooMany, ...) to occur. Ten seeded
+     mutations of ramfs were all caught; a minute of `-fuzz` found
+     nothing.
    - 9P2000.u completion (§6.2) and the 9vcs `Lock` follow-up, if they
      have not landed already.
 5. **Remote:** `-tls` with 9auth and identity from the peer name,
