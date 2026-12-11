@@ -315,7 +315,12 @@ so anything that a dotfile binds is available. Extra arguments become
    limits and `-perm`. (DMEXCL and DMAPPEND turned out to be a few
    lines each, so they moved here from phase 4.) **Done.**
 2. **Unix daemon:** `cmd/9ramfs -unix`, identity from the peer uid,
-   `-seed`, signals.
+   `-seed`, signals. **Done:** `-unix`, `-seed` and `-version` exist;
+   the other flags in §5 arrive with their phases. Owners come from the
+   peer uid through `ramfs.Options.Identity`. `ramfs.FS.Seed` copies an
+   `fs.FS` (symlinks through `fs.ReadLinkFS`) and `ramfs.FS.Stats`
+   feeds the SIGUSR1 line; Stats walks the tree, and phase 4 replaces
+   it with running counters for the limits.
 3. **Proof with the family's own clients**, as automated end-to-end
    tests where the tools allow:
    - A 9sh script binds 9ramfs, copies a host tree in and out with
