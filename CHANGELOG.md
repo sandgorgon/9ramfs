@@ -8,6 +8,8 @@ once a first tagged release is cut.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-11
+
 The first release.
 
 ### Added
@@ -41,4 +43,5 @@ The first release.
   tests) and a release workflow that publishes binaries for Linux and
   macOS.
 
-[Unreleased]: https://github.com/sandgorgon/9ramfs/commits/develop
+[Unreleased]: https://github.com/sandgorgon/9ramfs/compare/v0.1.0...develop
+[0.1.0]: https://github.com/sandgorgon/9ramfs/releases/tag/v0.1.0

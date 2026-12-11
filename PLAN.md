@@ -450,8 +450,8 @@ test `Test9shDashC` covers both.
    check, build, vet, gofmt, `go test -race`, a 30-second `FuzzModel`
    run, and the e2e module as its own job) and a release workflow
    (binaries for linux and darwin on amd64 and arm64, as 9ed and 9sh
-   publish). **Left:** create `master`, cut `release/0.1.0`, tag
-   v0.1.0.
+   publish). **Released as v0.1.0** (2026-12-11), with `master` made
+   from `release/0.1.0`.
 
 ## 8. Decisions
 
