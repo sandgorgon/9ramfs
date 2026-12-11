@@ -15,7 +15,7 @@ import (
 
 // bin holds the paths of the binaries TestMain builds.
 var bin struct {
-	ramfs, sh, pc string
+	ramfs, sh, pc, ed string
 }
 
 func TestMain(m *testing.M) {
@@ -27,10 +27,12 @@ func TestMain(m *testing.M) {
 	bin.ramfs = filepath.Join(dir, "9ramfs")
 	bin.sh = filepath.Join(dir, "9sh")
 	bin.pc = filepath.Join(dir, "9pc")
+	bin.ed = filepath.Join(dir, "9ed")
 	for out, pkg := range map[string]string{
 		bin.ramfs: "github.com/sandgorgon/9ramfs/cmd/9ramfs",
 		bin.sh:    "github.com/sandgorgon/9sh/cmd/9sh",
 		bin.pc:    "github.com/sandgorgon/9p/cmd/9pc",
+		bin.ed:    "github.com/sandgorgon/9ed/cmd/9ed",
 	} {
 		cmd := exec.Command("go", "build", "-o", out, pkg)
 		cmd.Stderr = os.Stderr
