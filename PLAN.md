@@ -256,7 +256,10 @@ self-chosen uname (every client currently sends a tool name such as
 The listener puts the identity in the context through
 `server.Server.ConnContext`, and `Attach` reads it from there. With
 this, `ls` shows real owners now, and `-perm` (off by default in v1)
-can become the default later without changing any client.
+can become the default later without changing any client. Over the
+unix socket every client is the daemon's own user, so `-perm` only
+enforces owner bits there (a 0444 file is read-only); it matters for
+other users once `-tls` lands.
 
 ## 6. Work in other repos
 
@@ -359,7 +362,18 @@ test `Test9shDashC` covers both.
      counters (a file removed while open counts until its last close),
      ENOSPC errors, and `-max-bytes` (default 1G, with K/M/G/T
      suffixes) and `-max-files` (default 1000000); 0 turns either off.
-   - `-perm`.
+   - `-perm`: **done.** `ramfs.Options.CheckPerm`, Plan 9's rules:
+     "other" bits for everyone, owner bits for the owner, group bits
+     for members, where a user's only group is their own name (there
+     is no group database). Walk needs search (exec) on the directory;
+     open needs the access asked for (OTRUNC needs write, ORCLOSE needs
+     write in the directory); create, symlink, remove and rename need
+     write in the directory; wstat length needs write on the file; only
+     the owner changes mode, times or group. A created file is open in
+     the mode asked for whatever its permissions (9vcs's `Put` writes a
+     0444 temp file this way); a reopen is checked like any open. Off
+     by default; the e2e tests run every family client under `-perm`
+     too.
    - `-race` stress: concurrent create, rename, remove and readdir.
    - A fuzz test that drives random op sequences against a simple model.
    - 9P2000.u completion (§6.2) and the 9vcs `Lock` follow-up, if they

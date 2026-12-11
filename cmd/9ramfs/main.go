@@ -15,6 +15,10 @@
 // Past either limit, writes and creates fail with "file system full"
 // or "too many files". 0 turns a limit off.
 //
+// Permission bits are kept and shown but not enforced unless -perm is
+// given. With -perm they are checked as on Plan 9; a user's only group
+// is the one with their own name.
+//
 // SIGINT or SIGTERM stops it and removes the socket. SIGUSR1 logs how
 // many files and bytes it holds and how many clients are connected.
 package main
@@ -69,6 +73,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, statsReq 
 	maxBytes := byteSize(1 << 30)
 	flags.Var(&maxBytes, "max-bytes", "hold at most `size` bytes of file data, e.g. 512M or 2G; 0 for no limit")
 	maxFiles := flags.Int("max-files", 1_000_000, "hold at most `n` files, directories and symlinks; 0 for no limit")
+	perm := flags.Bool("perm", false, "enforce permission bits, as Plan 9 file servers do")
 	showVersion := flags.Bool("version", false, "print the version and exit")
 	flags.Usage = func() {
 		fmt.Fprintf(stderr, "usage: 9ramfs [flags]\n\nServe an in-memory 9P2000 filesystem.\n\n")
@@ -99,8 +104,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, statsReq 
 			}
 			return uname, nil
 		},
-		MaxBytes: int64(maxBytes),
-		MaxFiles: *maxFiles,
+		MaxBytes:  int64(maxBytes),
+		MaxFiles:  *maxFiles,
+		CheckPerm: *perm,
 	})
 	if *seed != "" {
 		info, err := os.Stat(*seed)
@@ -129,7 +135,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, statsReq 
 	srv := &server.Server{FS: fs, ConnContext: connContext}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(l) }()
-	logger.Printf("serving on unix:%s (%s)", *unixPath, limits(maxBytes, *maxFiles))
+	permNote := ""
+	if *perm {
+		permNote = ", permissions enforced"
+	}
+	logger.Printf("serving on unix:%s (%s%s)", *unixPath, limits(maxBytes, *maxFiles), permNote)
 	if ready != nil {
 		ready(*unixPath)
 	}

@@ -133,11 +133,16 @@ func start(t *testing.T, sock string, cmd *exec.Cmd) *proc {
 	}
 }
 
+// ramfsArgs are extra flags for every 9ramfs that startRamfs runs;
+// TestUnderPerm sets -perm.
+var ramfsArgs []string
+
 // startRamfs runs the 9ramfs daemon and returns its socket path.
 func startRamfs(t *testing.T, args ...string) string {
 	t.Helper()
 	sock := filepath.Join(shortDir(t), "ram.sock")
-	start(t, sock, exec.Command(bin.ramfs, append([]string{"-unix", sock}, args...)...))
+	args = append(append([]string{"-unix", sock}, ramfsArgs...), args...)
+	start(t, sock, exec.Command(bin.ramfs, args...))
 	return sock
 }
 

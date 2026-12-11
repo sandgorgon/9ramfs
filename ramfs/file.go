@@ -59,6 +59,9 @@ func (f *file) Walk(ctx context.Context, name string) (server.File, error) {
 	if n.unlinked {
 		return nil, ErrNotExist
 	}
+	if err := f.fs.check(n, f.user, permExec); err != nil {
+		return nil, err
+	}
 	next := n
 	if name == ".." {
 		if n.parent != nil {
@@ -96,12 +99,16 @@ func (f *file) checkNotOpen() error {
 // been closed and opened again: OTRUNC applies, an ORCLOSE from either
 // open is kept, and the fid's own exclusive (DMEXCL) open does not
 // block it. 9sh's cp opens the file that Create just returned (already
-// open, per 9P) for writing, and other servers allow it.
+// open, per 9P) for writing, and other servers allow it. With
+// CheckPerm, a reopen is checked like any other open.
 func (f *file) Open(ctx context.Context, mode p9.Mode) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fs.mu.Lock()
 	defer f.fs.mu.Unlock()
+	if err := f.fs.checkOpen(f.n, mode, f.user); err != nil {
+		return err
+	}
 	if err := f.fs.open(f.n, mode, f.user, f.open); err != nil {
 		return err
 	}
@@ -110,6 +117,35 @@ func (f *file) Open(ctx context.Context, mode p9.Mode) error {
 		f.snap = nil
 	}
 	f.open, f.mode = true, mode
+	return nil
+}
+
+// checkOpen checks user's permission to open n in mode. The caller
+// holds mu.
+func (fs *FS) checkOpen(n *node, mode p9.Mode, user string) error {
+	if n.unlinked || n.symlink {
+		return nil // open reports these
+	}
+	var need p9.Mode
+	switch mode & 3 {
+	case p9.OREAD:
+		need = permRead
+	case p9.OWRITE:
+		need = permWrite
+	case p9.ORDWR:
+		need = permRead | permWrite
+	case p9.OEXEC:
+		need = permExec
+	}
+	if mode&p9.OTRUNC != 0 {
+		need |= permWrite
+	}
+	if err := fs.check(n, user, need); err != nil {
+		return err
+	}
+	if mode&p9.ORCLOSE != 0 && n.parent != nil {
+		return fs.check(n.parent, user, permWrite)
+	}
 	return nil
 }
 
@@ -154,7 +190,10 @@ func canWrite(mode p9.Mode) bool {
 // Create makes name in the directory and returns it open in mode, as
 // 9P requires (the server moves the fid to it). Like Plan 9, the new
 // file's permissions are limited by the directory's, and its group is
-// the directory's group.
+// the directory's group. With CheckPerm, the user needs write
+// permission in the directory; the new file is open in mode whatever
+// its own permissions, so a file can be created read-only and written
+// through the fid that created it.
 func (f *file) Create(ctx context.Context, name string, perm p9.Mode, mode p9.Mode) (server.File, error) {
 	if perm&p9.DMSYMLINK != 0 {
 		return nil, ErrBadMode // symlinks come through Symlink
@@ -171,6 +210,9 @@ func (f *file) Create(ctx context.Context, name string, perm p9.Mode, mode p9.Mo
 	defer f.fs.mu.Unlock()
 	dir := f.n
 	if err := checkNewEntry(dir, name); err != nil {
+		return nil, err
+	}
+	if err := f.fs.check(dir, f.user, permWrite); err != nil {
 		return nil, err
 	}
 	if err := f.fs.checkNewNode(); err != nil {
@@ -197,6 +239,9 @@ func (f *file) Symlink(ctx context.Context, name, target string) (server.File, e
 	defer f.fs.mu.Unlock()
 	dir := f.n
 	if err := checkNewEntry(dir, name); err != nil {
+		return nil, err
+	}
+	if err := f.fs.check(dir, f.user, permWrite); err != nil {
 		return nil, err
 	}
 	if err := f.fs.checkNewNode(); err != nil {
@@ -300,6 +345,9 @@ func (f *file) Remove(ctx context.Context) error {
 		return ErrNotExist
 	case n.isDir() && len(n.kids) > 0:
 		return ErrNotEmpty
+	}
+	if err := f.fs.check(n.parent, f.user, permWrite); err != nil {
+		return err
 	}
 	f.fs.unlink(n, f.user)
 	return nil

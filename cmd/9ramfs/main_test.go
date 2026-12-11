@@ -383,3 +383,34 @@ func TestLimitErrors(t *testing.T) {
 		t.Error("a failed start left a socket behind")
 	}
 }
+
+// TestPerm checks that -perm reaches the filesystem: over the wire, a
+// read-only file cannot be opened for writing, even by its owner.
+func TestPerm(t *testing.T) {
+	for _, perm := range []bool{false, true} {
+		args := []string{}
+		if perm {
+			args = append(args, "-perm")
+		}
+		d := startDaemon(t, args...)
+		if got := strings.Contains(d.stderr.String(), "permissions enforced"); got != perm {
+			t.Errorf("-perm=%v: startup log says permissions enforced: %v\n%s", perm, got, d.stderr.String())
+		}
+		c, _ := d.dial(t)
+		f, err := c.Create("/ro", 0o444, p9.OWRITE)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write([]byte("x")); err != nil {
+			t.Errorf("-perm=%v: writing a new 0444 file through its create fid: %v", perm, err)
+		}
+		f.Close()
+		_, err = c.Open("/ro", p9.OWRITE)
+		if perm && (err == nil || !strings.Contains(err.Error(), "permission denied")) {
+			t.Errorf("-perm: opening a 0444 file for writing: %v, want permission denied", err)
+		}
+		if !perm && err != nil {
+			t.Errorf("no -perm: opening a 0444 file for writing: %v", err)
+		}
+	}
+}
