@@ -337,10 +337,11 @@ test `Test9shDashC` covers both.
    it with running counters for the limits.
 3. **Proof with the family's own clients**, as automated end-to-end
    tests where the tools allow. These live in `e2e/`, a separate module
-   so it can depend on 9sh and 9vcs (pinned to their releases) while
-   9ramfs itself does not; the tests build 9sh, 9ramfs and 9pc as Go
-   tools and run them as real processes. **Automated parts done;** they
-   found three 9sh behaviours 9ramfs now accepts (§4.1, §4.2).
+   so it can depend on 9sh, 9vcs and 9ed (pinned to their releases)
+   while 9ramfs itself does not; the tests build 9sh, 9ramfs, 9ed and
+   9pc as Go tools and run them as real processes. **Automated parts
+   done;** they found three 9sh behaviours 9ramfs now accepts (§4.1,
+   §4.2) and a 9ed save bug, fixed in 9ed.
    - A 9sh script binds 9ramfs, copies a host tree in and out with
      `cp`, and compares it byte for byte.
    - 9vcs `fsx` round-trip through 9sh's namespace: Put, WriteAtomic,
