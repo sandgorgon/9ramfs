@@ -42,6 +42,7 @@ var (
 	ErrDirMode    = &Error{"cannot change a file into a directory or back", syscall.EINVAL}
 	ErrDirLength  = &Error{"cannot set the length of a directory", syscall.EISDIR}
 	ErrPerm       = &Error{"permission denied", syscall.EACCES}
+	ErrAccess     = &Error{"not allowed with this connection's access", syscall.EACCES}
 	ErrNotOwner   = &Error{"not the owner", syscall.EPERM}
 	ErrNoSpace    = &Error{"file system full", syscall.ENOSPC}
 	ErrTooMany    = &Error{"too many files", syscall.ENOSPC}

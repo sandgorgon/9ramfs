@@ -16,9 +16,10 @@ import (
 //
 // Lock order: file.mu, then FS.mu.
 type file struct {
-	fs   *FS
-	n    *node
-	user string // the attach identity
+	fs     *FS
+	n      *node
+	user   string // the attach identity
+	access Access // what the attach may do (Options.Access)
 
 	mu   sync.Mutex
 	open bool
@@ -74,13 +75,37 @@ func (f *file) Walk(ctx context.Context, name string) (server.File, error) {
 		}
 		next = kid
 	}
-	return &file{fs: f.fs, n: next, user: f.user}, nil
+	return &file{fs: f.fs, n: next, user: f.user, access: f.access}, nil
 }
 
 // Clone gives a zero-name walk a fid of its own, unopened even when the
 // receiver is open (see Walk).
 func (f *file) Clone(ctx context.Context) (server.File, error) {
-	return &file{fs: f.fs, n: f.n, user: f.user}, nil
+	return &file{fs: f.fs, n: f.n, user: f.user, access: f.access}, nil
+}
+
+// needAccess reports whether the fid's attach has at least access a
+// (FullAccess is the most).
+func (f *file) needAccess(a Access) error {
+	if f.access > a {
+		return ErrAccess
+	}
+	return nil
+}
+
+// checkAccessMode reports whether the fid's attach may open in mode:
+// writing and OTRUNC need ProposeAccess, ORCLOSE (a removal) needs
+// FullAccess.
+func (f *file) checkAccessMode(mode p9.Mode) error {
+	if mode&p9.ORCLOSE != 0 {
+		if err := f.needAccess(FullAccess); err != nil {
+			return err
+		}
+	}
+	if canWrite(mode) || mode&p9.OTRUNC != 0 {
+		return f.needAccess(ProposeAccess)
+	}
+	return nil
 }
 
 func (f *file) checkNotOpen() error {
@@ -104,6 +129,9 @@ func (f *file) checkNotOpen() error {
 func (f *file) Open(ctx context.Context, mode p9.Mode) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.checkAccessMode(mode); err != nil {
+		return err
+	}
 	f.fs.mu.Lock()
 	defer f.fs.mu.Unlock()
 	if err := f.fs.checkOpen(f.n, mode, f.user); err != nil {
@@ -201,6 +229,12 @@ func (f *file) Create(ctx context.Context, name string, perm p9.Mode, mode p9.Mo
 	if perm&p9.DMDIR != 0 && (canWrite(mode) || mode&p9.OTRUNC != 0) {
 		return nil, ErrIsDir
 	}
+	if err := f.needAccess(ProposeAccess); err != nil {
+		return nil, err
+	}
+	if err := f.checkAccessMode(mode); err != nil {
+		return nil, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.open {
@@ -226,12 +260,15 @@ func (f *file) Create(ctx context.Context, name string, perm p9.Mode, mode p9.Mo
 	n := f.fs.newNode(name, perm, f.user, dir.gid, dir)
 	f.fs.modified(dir, f.user)
 	n.opens++
-	return &file{fs: f.fs, n: n, user: f.user, open: true, mode: mode &^ p9.OTRUNC}, nil
+	return &file{fs: f.fs, n: n, user: f.user, access: f.access, open: true, mode: mode &^ p9.OTRUNC}, nil
 }
 
 // Symlink implements server.SymlinkFile. The target is stored as
 // given; nothing in this package follows it.
 func (f *file) Symlink(ctx context.Context, name, target string) (server.File, error) {
+	if err := f.needAccess(ProposeAccess); err != nil {
+		return nil, err
+	}
 	if err := f.checkNotOpen(); err != nil {
 		return nil, err
 	}
@@ -251,7 +288,7 @@ func (f *file) Symlink(ctx context.Context, name, target string) (server.File, e
 	n.symlink, n.target = true, target
 	n.setQidType()
 	f.fs.modified(dir, f.user)
-	return &file{fs: f.fs, n: n, user: f.user}, nil
+	return &file{fs: f.fs, n: n, user: f.user, access: f.access}, nil
 }
 
 // checkNewEntry reports whether name can be added to dir. The caller
@@ -367,6 +404,9 @@ func (f *file) Write(ctx context.Context, offset int64, p []byte) (int, error) {
 // Remove unlinks the node. The server calls Close afterwards, which
 // releases the fid's open, if any.
 func (f *file) Remove(ctx context.Context) error {
+	if err := f.needAccess(FullAccess); err != nil {
+		return err
+	}
 	f.fs.mu.Lock()
 	defer f.fs.mu.Unlock()
 	n := f.n

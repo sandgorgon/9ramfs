@@ -40,6 +40,7 @@ func (b *syncBuffer) String() string {
 // daemon is a 9ramfs started in-process by startDaemon.
 type daemon struct {
 	path   string
+	where  listening // set once it is listening
 	stderr *syncBuffer
 	stats  chan os.Signal
 	stop   context.CancelFunc
@@ -75,7 +76,7 @@ func startDaemonAt(t *testing.T, path string, args ...string) *daemon {
 	}
 	ready := make(chan struct{})
 	go func() {
-		d.done <- run(ctx, append([]string{"-unix", path}, args...), io.Discard, d.stderr, d.stats, func(string) { close(ready) })
+		d.done <- run(ctx, append([]string{"-unix", path}, args...), io.Discard, d.stderr, d.stats, func(l listening) { d.where = l; close(ready) })
 	}()
 	select {
 	case <-ready:

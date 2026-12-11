@@ -225,7 +225,8 @@ holds ORCLOSE, DMEXCL and unlinked-open fids.
 
 ```
 9ramfs [-unix PATH] [-tls host:port] [-tcp host:port] [-insecure]
-       [-perm] [-max-bytes 1G] [-max-files N] [-seed DIR] [-fingerprint]
+       [-identity DIR] [-perm] [-max-bytes 1G] [-max-files N] [-seed DIR]
+       [-fingerprint] [-version]
 ```
 
 ### 5.1 Transports
@@ -233,12 +234,19 @@ holds ORCLOSE, DMEXCL and unlinked-open fids.
 - **Default:** `-unix $XDG_RUNTIME_DIR/9ramfs.sock`, from 9p's shared
   unix listener (§6.1): chmod 0600, same-UID check through SO_PEERCRED,
   stale-socket recovery, and the 107-byte path check.
-- **`-tls`:** mutual TLS using `9auth.Load()`, `ServerTLSConfig` and
-  `~/.config/9/authorized-peers` with read/write permission. This is
-  what `9sh dial("host:port")` expects. `-fingerprint` prints the
-  fingerprint for out-of-band exchange.
+- **`-tls`:** mutual TLS using `9auth.Load()` (or `auth.LoadFrom` with
+  `-identity DIR`), `ServerTLSConfig` and the `authorized-peers` file
+  next to the identity (`~/.config/9/authorized-peers` by default, the
+  one `9sh -serve` uses). The file is read again for every connection,
+  so peers can be added or removed without a restart, which would lose
+  everything 9ramfs holds. This is what `9sh dial("host:port",
+  fingerprint)` expects. `-fingerprint` prints the fingerprint for
+  out-of-band exchange and exits.
 - **`-tcp`:** plain 9P for `9mux browse tcp:`. Refused on non-loopback
   addresses unless `-insecure` is given.
+- The listeners are additive and share one server: `-unix` stays on
+  (at its default path) unless set to empty, which is allowed only
+  with `-tls` or `-tcp`.
 - **Signals:** SIGINT/SIGTERM shut down cleanly and remove the socket.
   SIGUSR1 logs stats (bytes, files, connections) to stderr.
 
@@ -251,7 +259,7 @@ self-chosen uname (every client currently sends a tool name such as
 | Transport | Identity |
 |---|---|
 | unix | the peer uid from SO_PEERCRED, turned into a name with `os/user` (the uid as a string if the lookup fails) |
-| tls | the 9auth peer name from `authorized-peers` |
+| tls | the first 16 hex digits (64 bits) of the peer's 9auth fingerprint. `authorized-peers` has no names (each line is `<fingerprint> <permission>`, and 9auth rejects any other shape, so a name column would break older 9sh and 9vcs reading a shared file) |
 | tcp | the attach uname, which the client chooses (it is loopback-only) |
 
 The listener puts the identity in the context through
@@ -259,8 +267,18 @@ The listener puts the identity in the context through
 this, `ls` shows real owners now, and `-perm` (off by default in v1)
 can become the default later without changing any client. Over the
 unix socket every client is the daemon's own user, so `-perm` only
-enforces owner bits there (a 0444 file is read-only); it matters for
-other users once `-tls` lands.
+enforces owner bits there (a 0444 file is read-only).
+
+A TLS peer's permission in `authorized-peers` also limits what it may
+do, through `ramfs.Options.Access`, with the levels 9sh's `authFS`
+uses: `read` only walks, reads and stats; `propose` also creates and
+writes (and opens with OTRUNC); `write` may also remove, open with
+ORCLOSE and wstat (rename, chmod, truncate). It is enforced inside
+ramfs rather than by wrapping its files, so `Cloner` and
+`SymlinkFile` keep working, and the refusal is a typed `ErrAccess`
+(EACCES). With `-perm`, a TLS peer is someone other than the daemon's
+user, so it needs a directory its owner has made writable to it: the
+root is 0755 and owned by the daemon's user.
 
 ## 6. Work in other repos
 
@@ -412,8 +430,17 @@ test `Test9shDashC` covers both.
      held lock is EEXIST while a full 9ramfs (ENOSPC) and a missing
      directory (ENOENT) reach 9vcs through 9sh as real failures; with
      9sh v0.23.0 the ENOSPC arrived as contention.
-5. **Remote:** `-tls` with 9auth and identity from the peer name,
-   `-tcp` loopback, `-fingerprint`.
+5. **Remote:** **done.** `-tls`, `-identity`, `-fingerprint`, `-tcp`
+   (loopback unless `-insecure`) and `-unix ""` (§5.1, §5.2). A TLS
+   peer is named by its short fingerprint (§5.2), and its
+   authorized-peers permission maps to `ramfs.Access`. Tests: ramfs
+   `access_test.go`; the daemon's `remote_test.go` (read, propose and
+   write peers, a stranger refused and then let in with no restart, a
+   client pinning the wrong server, `-tcp` names, flag errors);
+   `e2e/remote_test.go`, where 9sh with its own identity dials `-tls`
+   with 9ramfs's fingerprint, copies in and out, and is refused writes
+   once demoted to read. Each check was confirmed by breaking the code
+   it covers.
 6. **Polish:** README in the family style (badges, packages table,
    limitations, recipes for binding with 9sh, `9sh -c` copying, 9pc
    usage and a 9mux preset), CHANGELOG, CONTRIBUTING, CI with the
