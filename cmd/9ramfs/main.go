@@ -10,6 +10,11 @@
 // Files are owned by the user that connected, as reported by the
 // socket (SO_PEERCRED), not by the name the client attaches as.
 //
+// It holds at most -max-bytes of file data (1G by default) and
+// -max-files files, directories and symlinks (1000000 by default).
+// Past either limit, writes and creates fail with "file system full"
+// or "too many files". 0 turns a limit off.
+//
 // SIGINT or SIGTERM stops it and removes the socket. SIGUSR1 logs how
 // many files and bytes it holds and how many clients are connected.
 package main
@@ -21,12 +26,14 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"os"
 	"os/signal"
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -59,6 +66,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, statsReq 
 	flags.SetOutput(stderr)
 	unixPath := flags.String("unix", defaultSocket(), "listen on the Unix socket `path`")
 	seed := flags.String("seed", "", "copy the directory `dir` into the filesystem at startup")
+	maxBytes := byteSize(1 << 30)
+	flags.Var(&maxBytes, "max-bytes", "hold at most `size` bytes of file data, e.g. 512M or 2G; 0 for no limit")
+	maxFiles := flags.Int("max-files", 1_000_000, "hold at most `n` files, directories and symlinks; 0 for no limit")
 	showVersion := flags.Bool("version", false, "print the version and exit")
 	flags.Usage = func() {
 		fmt.Fprintf(stderr, "usage: 9ramfs [flags]\n\nServe an in-memory 9P2000 filesystem.\n\n")
@@ -75,6 +85,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, statsReq 
 		fmt.Fprintln(stdout, "9ramfs "+version)
 		return nil
 	}
+	if *maxFiles < 0 {
+		return fmt.Errorf("-max-files %d: must not be negative", *maxFiles)
+	}
 	logger := log.New(stderr, "9ramfs: ", 0)
 
 	names := &userNames{}
@@ -86,6 +99,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, statsReq 
 			}
 			return uname, nil
 		},
+		MaxBytes: int64(maxBytes),
+		MaxFiles: *maxFiles,
 	})
 	if *seed != "" {
 		info, err := os.Stat(*seed)
@@ -114,7 +129,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, statsReq 
 	srv := &server.Server{FS: fs, ConnContext: connContext}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(l) }()
-	logger.Printf("serving on unix:%s", *unixPath)
+	logger.Printf("serving on unix:%s (%s)", *unixPath, limits(maxBytes, *maxFiles))
 	if ready != nil {
 		ready(*unixPath)
 	}
@@ -134,6 +149,56 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, statsReq 
 			return fmt.Errorf("serve: %w", err)
 		}
 	}
+}
+
+// byteSize is a -max-bytes value: a number of bytes with an optional
+// K, M, G or T suffix (powers of 1024).
+type byteSize int64
+
+var sizeUnits = []struct {
+	suffix string
+	shift  uint
+}{{"T", 40}, {"G", 30}, {"M", 20}, {"K", 10}}
+
+func (b *byteSize) Set(s string) error {
+	num, shift := strings.ToUpper(s), uint(0)
+	for _, u := range sizeUnits {
+		if strings.HasSuffix(num, u.suffix) {
+			num, shift = strings.TrimSuffix(num, u.suffix), u.shift
+			break
+		}
+	}
+	n, err := strconv.ParseInt(num, 10, 64)
+	if err != nil || n < 0 || n > math.MaxInt64>>shift {
+		return fmt.Errorf("%q is not a size such as 1048576, 512M or 2G", s)
+	}
+	*b = byteSize(n << shift)
+	return nil
+}
+
+func (b *byteSize) String() string {
+	for _, u := range sizeUnits {
+		if *b != 0 && *b%(1<<u.shift) == 0 {
+			return strconv.FormatInt(int64(*b)>>u.shift, 10) + u.suffix
+		}
+	}
+	return strconv.FormatInt(int64(*b), 10)
+}
+
+// limits describes -max-bytes and -max-files for the startup log.
+func limits(maxBytes byteSize, maxFiles int) string {
+	data, files := "no limit on data", "no limit on files"
+	if maxBytes != 0 {
+		size := maxBytes.String()
+		if size[len(size)-1] >= '0' && size[len(size)-1] <= '9' {
+			size += " bytes"
+		}
+		data = "at most " + size + " of data"
+	}
+	if maxFiles != 0 {
+		files = "at most " + strconv.Itoa(maxFiles) + " files"
+	}
+	return data + ", " + files
 }
 
 // defaultSocket is $XDG_RUNTIME_DIR/9ramfs.sock, or a per-user name in

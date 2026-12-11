@@ -132,7 +132,7 @@ func (fs *FS) open(n *node, mode p9.Mode, user string, reopen bool) error {
 		return ErrLocked
 	}
 	if mode&p9.OTRUNC != 0 {
-		n.data = nil
+		fs.setData(n, nil)
 		fs.modified(n, user)
 	}
 	if !reopen {
@@ -173,6 +173,9 @@ func (f *file) Create(ctx context.Context, name string, perm p9.Mode, mode p9.Mo
 	if err := checkNewEntry(dir, name); err != nil {
 		return nil, err
 	}
+	if err := f.fs.checkNewNode(); err != nil {
+		return nil, err
+	}
 	if perm&p9.DMDIR != 0 {
 		perm &= ^p9.Mode(0o777) | dir.perm&0o777
 	} else {
@@ -194,6 +197,9 @@ func (f *file) Symlink(ctx context.Context, name, target string) (server.File, e
 	defer f.fs.mu.Unlock()
 	dir := f.n
 	if err := checkNewEntry(dir, name); err != nil {
+		return nil, err
+	}
+	if err := f.fs.checkNewNode(); err != nil {
 		return nil, err
 	}
 	n := f.fs.newNode(name, 0o777, f.user, dir.gid, dir)
@@ -273,7 +279,10 @@ func (f *file) Write(ctx context.Context, offset int64, p []byte) (int, error) {
 	if offset > maxFileSize-int64(len(p)) {
 		return 0, ErrTooBig
 	}
-	n.data = writeAt(n.data, offset, p)
+	if err := f.fs.checkLen(n, max(offset+int64(len(p)), int64(len(n.data)))); err != nil {
+		return 0, err
+	}
+	f.fs.setData(n, writeAt(n.data, offset, p))
 	f.fs.modified(n, f.user)
 	return len(p), nil
 }
@@ -313,5 +322,6 @@ func (f *file) Close() error {
 	if f.mode&p9.ORCLOSE != 0 && n.parent != nil && !(n.isDir() && len(n.kids) > 0) {
 		f.fs.unlink(n, f.user)
 	}
+	f.fs.release(n)
 	return nil
 }

@@ -355,7 +355,11 @@ test `Test9shDashC` covers both.
    - The 9sh `-c` PR (§6.3) lands here. **Done** (9sh v0.23.0, which
      the e2e module requires).
 4. **Hardening:**
-   - Limits and `-perm`.
+   - Limits: **done.** `ramfs.Options.MaxBytes`/`MaxFiles` with running
+     counters (a file removed while open counts until its last close),
+     ENOSPC errors, and `-max-bytes` (default 1G, with K/M/G/T
+     suffixes) and `-max-files` (default 1000000); 0 turns either off.
+   - `-perm`.
    - `-race` stress: concurrent create, rename, remove and readdir.
    - A fuzz test that drives random op sequences against a simple model.
    - 9P2000.u completion (§6.2) and the 9vcs `Lock` follow-up, if they

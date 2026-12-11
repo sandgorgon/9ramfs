@@ -310,3 +310,76 @@ func TestVersionAndBadArgs(t *testing.T) {
 		t.Error("an unknown flag was accepted")
 	}
 }
+
+func TestByteSize(t *testing.T) {
+	for in, want := range map[string]int64{
+		"0": 0, "10": 10, "1k": 1 << 10, "512M": 512 << 20, "2G": 2 << 30, "1T": 1 << 40,
+	} {
+		var b byteSize
+		if err := b.Set(in); err != nil || int64(b) != want {
+			t.Errorf("Set(%q) = %d, %v; want %d", in, b, err, want)
+		}
+	}
+	for _, in := range []string{"", "G", "-1", "1.5G", "1P", "9999999999T"} {
+		var b byteSize
+		if err := b.Set(in); err == nil {
+			t.Errorf("Set(%q) = %d, want an error", in, b)
+		}
+	}
+	for b, want := range map[byteSize]string{0: "0", 1000: "1000", 1 << 30: "1G", 1536 << 20: "1536M"} {
+		if got := b.String(); got != want {
+			t.Errorf("byteSize(%d).String() = %q, want %q", int64(b), got, want)
+		}
+	}
+}
+
+// TestLimits checks that the limit flags reach the filesystem: over
+// the wire, a write past -max-bytes and a create past -max-files fail
+// with the errors a client can show.
+func TestLimits(t *testing.T) {
+	d := startDaemon(t, "-max-bytes", "10", "-max-files", "2")
+	if log := d.stderr.String(); !strings.Contains(log, "at most 10 bytes of data, at most 2 files") {
+		t.Errorf("startup log lacks the limits:\n%s", log)
+	}
+	c, _ := d.dial(t)
+	f, err := c.Create("/a", 0o644, p9.OWRITE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write([]byte("0123456789x")); err == nil || !strings.Contains(err.Error(), "file system full") {
+		t.Errorf("writing 11 bytes under -max-bytes 10: %v, want file system full", err)
+	}
+	f.Close()
+	if f, err := c.Create("/b", 0o644, p9.OWRITE); err != nil {
+		t.Fatal(err)
+	} else {
+		f.Close()
+	}
+	if _, err := c.Create("/c", 0o644, p9.OWRITE); err == nil || !strings.Contains(err.Error(), "too many files") {
+		t.Errorf("a third file under -max-files 2: %v, want too many files", err)
+	}
+
+	d2 := startDaemon(t, "-max-bytes", "0", "-max-files", "0")
+	if log := d2.stderr.String(); !strings.Contains(log, "no limit on data, no limit on files") {
+		t.Errorf("startup log with no limits:\n%s", log)
+	}
+}
+
+func TestLimitErrors(t *testing.T) {
+	path := filepath.Join(shortDir(t), "s")
+	seed := t.TempDir()
+	os.WriteFile(filepath.Join(seed, "big"), make([]byte, 100), 0o600)
+	for _, args := range [][]string{
+		{"-max-bytes", "lots"},
+		{"-max-files", "-1"},
+		{"-max-bytes", "99", "-seed", seed},
+	} {
+		err := run(context.Background(), append([]string{"-unix", path}, args...), io.Discard, io.Discard, nil, nil)
+		if err == nil {
+			t.Errorf("%q: started, want an error", args)
+		}
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Error("a failed start left a socket behind")
+	}
+}

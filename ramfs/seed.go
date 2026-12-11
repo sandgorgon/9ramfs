@@ -13,7 +13,7 @@ import (
 // modification times. The copies are owned by the root's owner. Other
 // kinds of file (devices, sockets, pipes) are skipped and reported in
 // the returned list. A name that already exists in the filesystem is an
-// error.
+// error, and so is going over the limits in Options.
 //
 // Symlinks are copied as links (with fs.ReadLink), never followed, so
 // src should implement fs.ReadLinkFS, as os.DirFS does; otherwise each
@@ -43,6 +43,11 @@ func (fs *FS) Seed(src iofs.FS) (skipped []string, err error) {
 		if err != nil {
 			return err
 		}
+		if t := info.Mode().Type(); t == iofs.ModeDir || t == 0 || t == iofs.ModeSymlink {
+			if err := fs.checkNewNode(); err != nil {
+				return fmt.Errorf("ramfs: seed %s: %w", name, err)
+			}
+		}
 		perm := p9.Mode(info.Mode().Perm())
 		var n *node
 		switch info.Mode().Type() {
@@ -54,8 +59,11 @@ func (fs *FS) Seed(src iofs.FS) (skipped []string, err error) {
 			if err != nil {
 				return err
 			}
+			if fs.maxBytes > 0 && fs.bytes+int64(len(data)) > fs.maxBytes {
+				return fmt.Errorf("ramfs: seed %s: %w", name, ErrNoSpace)
+			}
 			n = fs.newNode(base, perm, owner, parent.gid, parent)
-			n.data = data
+			fs.setData(n, data)
 		case iofs.ModeSymlink:
 			if _, ok := src.(iofs.ReadLinkFS); !ok {
 				skipped = append(skipped, name)

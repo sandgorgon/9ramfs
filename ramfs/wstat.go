@@ -73,6 +73,11 @@ func (f *file) WStat(ctx context.Context, st p9.Stat) error {
 		case st.Length > maxFileSize:
 			return ErrTooBig
 		}
+		if !n.isDir() && !n.symlink {
+			if err := f.fs.checkLen(n, int64(st.Length)); err != nil {
+				return err
+			}
+		}
 	}
 	rename := st.Name != "" && st.Name != n.name
 	var replaced *node
@@ -99,7 +104,7 @@ func (f *file) WStat(ctx context.Context, st p9.Stat) error {
 		n.setQidType()
 	}
 	if st.Length != keepLength && !n.isDir() && !n.symlink && st.Length != uint64(len(n.data)) {
-		n.data = setLen(n.data, int(st.Length))
+		f.fs.setData(n, setLen(n.data, int(st.Length)))
 		f.fs.modified(n, f.user)
 	}
 	if st.Mtime != keepTime {
