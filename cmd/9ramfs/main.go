@@ -19,12 +19,30 @@
 // given. With -perm they are checked as on Plan 9; a user's only group
 // is the one with their own name.
 //
+// With -tls host:port it also serves other machines over mutual TLS,
+// with this user's 9auth identity (or the one in -identity DIR). Only
+// clients listed in authorized-peers next to that identity get in,
+// and the file is read again for every connection. A client's files
+// are owned by the first 16 hex digits of its fingerprint, and its
+// permission there limits what it may do: read only reads; propose
+// also creates and writes; write may also remove, rename and change
+// metadata. -fingerprint prints the identity's fingerprint, for 9sh's
+// dial("host:port", fingerprint), and exits:
+//
+//	9sh> bind dial("ramhost:5640", "<fingerprint>"), /n/ram
+//
+// -tcp host:port serves plain 9P with no authentication, for 9mux's
+// browse pane and tools on this machine. It is refused on anything but
+// a loopback address unless -insecure is given. A -tcp client's files
+// are owned by the name it attaches as.
+//
 // SIGINT or SIGTERM stops it and removes the socket. SIGUSR1 logs how
 // many files and bytes it holds and how many clients are connected.
 package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -62,13 +80,29 @@ func main() {
 	}
 }
 
+// listening is where the daemon listens: the Unix socket path and the
+// -tls and -tcp addresses, with the ports chosen when the flag gave
+// port 0. Empty means not listening there.
+type listening struct {
+	unix, tls, tcp string
+}
+
+// errNoPeer fails the attach of a -tls connection with no authorized
+// peer, which only happens if its handshake failed.
+var errNoPeer = &ramfs.Error{Msg: "not an authorized peer", Errno: syscall.EACCES}
+
 // run is the whole daemon: it serves until ctx is cancelled, logs
-// stats whenever statsReq delivers, and calls ready (if not nil) with
-// the socket path once it is listening.
-func run(ctx context.Context, args []string, stdout, stderr io.Writer, statsReq <-chan os.Signal, ready func(path string)) error {
+// stats whenever statsReq delivers, and calls ready (if not nil) once
+// it is listening.
+func run(ctx context.Context, args []string, stdout, stderr io.Writer, statsReq <-chan os.Signal, ready func(listening)) error {
 	flags := flag.NewFlagSet("9ramfs", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	unixPath := flags.String("unix", defaultSocket(), "listen on the Unix socket `path`")
+	unixPath := flags.String("unix", defaultSocket(), "listen on the Unix socket `path`; empty for none, if -tls or -tcp is given")
+	tlsAddr := flags.String("tls", "", "also listen for mutual TLS with 9auth on `host:port`")
+	tcpAddr := flags.String("tcp", "", "also serve plain 9P on `host:port`, which must be a loopback address")
+	insecure := flags.Bool("insecure", false, "let -tcp listen on a non-loopback address")
+	identityDir := flags.String("identity", "", "use the 9auth identity and authorized-peers in `dir` instead of ~/.config/9")
+	showFingerprint := flags.Bool("fingerprint", false, "print the 9auth fingerprint -tls serves with and exit")
 	seed := flags.String("seed", "", "copy the directory `dir` into the filesystem at startup")
 	maxBytes := byteSize(1 << 30)
 	flags.Var(&maxBytes, "max-bytes", "hold at most `size` bytes of file data, e.g. 512M or 2G; 0 for no limit")
@@ -90,6 +124,25 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, statsReq 
 		fmt.Fprintln(stdout, "9ramfs "+version)
 		return nil
 	}
+	if *showFingerprint {
+		id, err := loadIdentity(*identityDir)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, id.id.Fingerprint())
+		return nil
+	}
+	if *unixPath == "" && *tlsAddr == "" && *tcpAddr == "" {
+		return errors.New("nothing to listen on: give -unix, -tls or -tcp")
+	}
+	if *insecure && *tcpAddr == "" {
+		return errors.New("-insecure applies only to -tcp")
+	}
+	if *tcpAddr != "" && !*insecure {
+		if err := checkLoopback(*tcpAddr); err != nil {
+			return err
+		}
+	}
 	if *maxFiles < 0 {
 		return fmt.Errorf("-max-files %d: must not be negative", *maxFiles)
 	}
@@ -99,10 +152,22 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, statsReq 
 	fs := ramfs.New(ramfs.Options{
 		Owner: names.lookup(uint32(os.Getuid())),
 		Identity: func(ctx context.Context, uname, aname string) (string, error) {
+			if p, isTLS := peerFrom(ctx); isTLS {
+				if p == nil {
+					return "", errNoPeer
+				}
+				return p.name(), nil
+			}
 			if uid, ok := listen.PeerUID(ctx); ok {
 				return names.lookup(uid), nil
 			}
 			return uname, nil
+		},
+		Access: func(ctx context.Context) ramfs.Access {
+			if p, _ := peerFrom(ctx); p != nil {
+				return p.access()
+			}
+			return ramfs.FullAccess
 		},
 		MaxBytes:  int64(maxBytes),
 		MaxFiles:  *maxFiles,
@@ -127,35 +192,92 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, statsReq 
 		logger.Printf("seeded %d files, %d directories, %d bytes from %s", st.Files, st.Dirs-1, st.Bytes, *seed)
 	}
 
-	ul, err := listen.Unix(*unixPath)
-	if err != nil {
-		return err
+	var id *identity
+	if *tlsAddr != "" {
+		var err error
+		if id, err = loadIdentity(*identityDir); err != nil {
+			return err
+		}
 	}
-	l := &countingListener{Listener: ul}
-	srv := &server.Server{FS: fs, ConnContext: connContext}
-	served := make(chan error, 1)
-	go func() { served <- srv.Serve(l) }()
+
+	// Every listener shares one server and one connection count.
+	var (
+		lns    []*countingListener
+		active atomic.Int64
+		where  listening
+		notes  []string
+	)
+	closeAll := func() {
+		for _, l := range lns {
+			l.Close() // also removes the socket
+		}
+	}
+	add := func(l net.Listener) string {
+		lns = append(lns, &countingListener{Listener: l, active: &active})
+		return l.Addr().String()
+	}
+	if *unixPath != "" {
+		ul, err := listen.Unix(*unixPath)
+		if err != nil {
+			return err
+		}
+		add(ul)
+		where.unix = *unixPath
+		notes = append(notes, "unix:"+*unixPath)
+	}
+	if *tlsAddr != "" {
+		tl, err := id.listenTLS(*tlsAddr, logger)
+		if err != nil {
+			closeAll()
+			return err
+		}
+		where.tls = add(tl)
+		notes = append(notes, fmt.Sprintf("tls:%s (fingerprint %s, peers from %s)", where.tls, id.id.Fingerprint(), id.authorized))
+	}
+	if *tcpAddr != "" {
+		tl, err := net.Listen("tcp", *tcpAddr)
+		if err != nil {
+			closeAll()
+			return fmt.Errorf("-tcp: %w", err)
+		}
+		where.tcp = add(tl)
+		notes = append(notes, "tcp:"+where.tcp+" (no authentication)")
+	}
+
+	srv := &server.Server{FS: fs, ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+		if cc, ok := c.(*countedConn); ok {
+			c = cc.Conn
+		}
+		if tc, ok := c.(*tls.Conn); ok {
+			return id.tlsContext(ctx, tc, logger)
+		}
+		return listen.ConnContext(ctx, c)
+	}}
+	served := make(chan error, len(lns))
+	for _, l := range lns {
+		go func() { served <- srv.Serve(l) }()
+	}
 	permNote := ""
 	if *perm {
 		permNote = ", permissions enforced"
 	}
-	logger.Printf("serving on unix:%s (%s%s)", *unixPath, limits(maxBytes, *maxFiles), permNote)
+	logger.Printf("serving on %s (%s%s)", strings.Join(notes, ", "), limits(maxBytes, *maxFiles), permNote)
 	if ready != nil {
-		ready(*unixPath)
+		ready(where)
 	}
 
 	for {
 		select {
 		case <-ctx.Done():
-			l.Close() // also removes the socket
+			closeAll()
 			logger.Printf("stopped")
 			return nil
 		case <-statsReq:
 			st := fs.Stats()
 			logger.Printf("%d files, %d directories, %d bytes; %d clients connected",
-				st.Files, st.Dirs, st.Bytes, l.active.Load())
+				st.Files, st.Dirs, st.Bytes, active.Load())
 		case err := <-served:
-			l.Close()
+			closeAll()
 			return fmt.Errorf("serve: %w", err)
 		}
 	}
@@ -244,10 +366,11 @@ func (u *userNames) lookup(uid uint32) string {
 	return name
 }
 
-// countingListener counts the connections that are currently open.
+// countingListener counts the connections that are currently open,
+// in a counter its listeners share.
 type countingListener struct {
 	net.Listener
-	active atomic.Int64
+	active *atomic.Int64
 }
 
 func (l *countingListener) Accept() (net.Conn, error) {
@@ -268,13 +391,4 @@ type countedConn struct {
 func (c *countedConn) Close() error {
 	c.once.Do(func() { c.l.active.Add(-1) })
 	return c.Conn.Close()
-}
-
-// connContext passes the peer uid that listen.Unix found through to
-// the filesystem, looking past the connection-counting wrapper.
-func connContext(ctx context.Context, c net.Conn) context.Context {
-	if cc, ok := c.(*countedConn); ok {
-		c = cc.Conn
-	}
-	return listen.ConnContext(ctx, c)
 }

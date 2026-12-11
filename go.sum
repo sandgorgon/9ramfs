@@ -1,2 +1,4 @@
+github.com/sandgorgon/9auth v0.2.0 h1:YXIaWJeOVJ85vwA+naZ0PoVaP1DqopUxPA53A9Y+6Po=
+github.com/sandgorgon/9auth v0.2.0/go.mod h1:vdzC+3OvvLLSMwWp9q9nCor7z6JYiNIIqvw3ciKVCbg=
 github.com/sandgorgon/9p v0.12.1 h1:sgJdVkZzejFQRA5ap3fqUzrLwr2z/icVoMm7eUvsk6E=
 github.com/sandgorgon/9p v0.12.1/go.mod h1:2Nb790mCwWAbRdWWtH3hCTCqfq8ETAN8DmPZvuC79is=

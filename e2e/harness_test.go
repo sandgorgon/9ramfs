@@ -77,11 +77,13 @@ func home(t *testing.T, commonKy string) string {
 	return h
 }
 
-// env is the environment for a child process with the given home.
+// env is the environment for a child process with the given home. It
+// drops XDG_CONFIG_HOME, so config (9auth identities included) comes
+// from that home, never the real user's.
 func env(home string) []string {
 	var out []string
 	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "HOME=") || strings.HasPrefix(kv, "_9SH_UNIX_SOCK=") {
+		if strings.HasPrefix(kv, "HOME=") || strings.HasPrefix(kv, "_9SH_UNIX_SOCK=") || strings.HasPrefix(kv, "XDG_CONFIG_HOME=") {
 			continue
 		}
 		out = append(out, kv)

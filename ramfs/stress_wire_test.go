@@ -29,7 +29,7 @@ func ownErrors() map[string]syscall.Errno {
 		ErrNotExist, ErrExist, ErrNotEmpty, ErrNotDir, ErrIsDir, ErrBadName,
 		ErrRoot, ErrOpen, ErrNotOpen, ErrNotReader, ErrNotWriter, ErrBadMode,
 		ErrSymlink, ErrLocked, ErrBadOffset, ErrTooBig, ErrDirSeek,
-		ErrDirBuffer, ErrWstatField, ErrDirMode, ErrDirLength, ErrPerm,
+		ErrDirBuffer, ErrWstatField, ErrDirMode, ErrDirLength, ErrPerm, ErrAccess,
 		ErrNotOwner, ErrNoSpace, ErrTooMany,
 	} {
 		m[e.Msg] = e.Errno

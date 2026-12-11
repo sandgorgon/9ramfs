@@ -62,6 +62,13 @@ type Options struct {
 	// attach.
 	Identity func(ctx context.Context, uname, aname string) (string, error)
 
+	// Access chooses what an attach may do, whatever the permission
+	// bits say: a daemon sets it from what the transport proved, such
+	// as a TLS peer's entry in an authorized-peers file. It is asked
+	// once per attach, after Identity. Nil means FullAccess for every
+	// attach.
+	Access func(ctx context.Context) Access
+
 	// Now returns the current time. Nil means time.Now. Tests set it
 	// to control timestamps.
 	Now func() time.Time
@@ -88,10 +95,28 @@ type Options struct {
 	CheckPerm bool
 }
 
+// Access is what an attach may do, on top of what the permission bits
+// allow. The levels match 9auth's read, propose and write permissions,
+// as 9sh applies them to its own served namespace.
+type Access int
+
+const (
+	// FullAccess allows everything the permission bits allow.
+	FullAccess Access = iota
+	// ProposeAccess allows reading, creating and writing, but not
+	// removing anything: no remove, no ORCLOSE and no wstat (so no
+	// rename either).
+	ProposeAccess
+	// ReadAccess allows only walking, reading and stat: no open for
+	// writing, OTRUNC or ORCLOSE, no create and no symlink.
+	ReadAccess
+)
+
 // FS is an in-memory filesystem. Make one with New; it is safe for
 // concurrent use by any number of connections.
 type FS struct {
 	identity func(ctx context.Context, uname, aname string) (string, error)
+	access   func(ctx context.Context) Access
 	now      func() time.Time
 	maxBytes int64
 	maxFiles int
@@ -108,7 +133,7 @@ type FS struct {
 
 // New returns a filesystem holding an empty root directory.
 func New(o Options) *FS {
-	fs := &FS{identity: o.Identity, now: o.Now, maxBytes: o.MaxBytes, maxFiles: o.MaxFiles, perm: o.CheckPerm}
+	fs := &FS{identity: o.Identity, access: o.Access, now: o.Now, maxBytes: o.MaxBytes, maxFiles: o.MaxFiles, perm: o.CheckPerm}
 	if fs.now == nil {
 		fs.now = time.Now
 	}
@@ -214,7 +239,8 @@ func (fs *FS) release(n *node) {
 }
 
 // Attach returns the root directory, acting as the user that Identity
-// chooses (by default the uname given). The aname is ignored.
+// chooses (by default the uname given), with the Access that
+// Options.Access chooses. The aname is ignored.
 func (fs *FS) Attach(ctx context.Context, uname, aname string) (server.File, error) {
 	user := uname
 	if fs.identity != nil {
@@ -226,7 +252,11 @@ func (fs *FS) Attach(ctx context.Context, uname, aname string) (server.File, err
 	if user == "" {
 		user = "none"
 	}
-	return &file{fs: fs, n: fs.root, user: user}, nil
+	access := FullAccess
+	if fs.access != nil {
+		access = fs.access(ctx)
+	}
+	return &file{fs: fs, n: fs.root, user: user, access: access}, nil
 }
 
 // maxFileSize bounds a file's length so that offset arithmetic cannot

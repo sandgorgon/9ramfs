@@ -33,7 +33,8 @@ const (
 //     times.
 //   - Gid changes the group.
 //
-// With CheckPerm, renaming needs write permission in the directory,
+// A wstat needs FullAccess, even one that changes nothing. With
+// CheckPerm, renaming needs write permission in the directory,
 // changing the length needs write permission on the file, and only the
 // owner can change the mode, the times or the group.
 //
@@ -47,6 +48,9 @@ const (
 // A wstat with every field "don't touch" succeeds and changes nothing:
 // it is the 9P2000 way to ask for a sync.
 func (f *file) WStat(ctx context.Context, st p9.Stat) error {
+	if err := f.needAccess(FullAccess); err != nil {
+		return err
+	}
 	f.fs.mu.Lock()
 	defer f.fs.mu.Unlock()
 	n := f.n
