@@ -100,6 +100,22 @@ go test -run='^$' -fuzz='^FuzzModel$' -fuzztime=30s ./ramfs
   model test keeps checking it.
 - **New dependencies**: won't be merged (see above).
 
+## Documentation
+
+Every user-visible change belongs in the docs as well as the code:
+
+- A flag: the [Flags](README.md#flags) table, and the command's doc
+  comment in `cmd/9ramfs/main.go`.
+- A behaviour, or a new limit: [How it behaves](README.md#how-it-behaves)
+  or [Known limitations](README.md#known-limitations).
+- Something a user would do with it: a [recipe](README.md#recipes),
+  checked against a real 9sh.
+- The [CHANGELOG](CHANGELOG.md), under `[Unreleased]`: what changed for
+  the user, and why. A release's notes are its CHANGELOG section.
+- The "The 9 family" section of the README is the same in every
+  9-family repository, between `9-family:start` and `9-family:end`
+  markers. Change it in all of them at once.
+
 ## Code conventions
 
 - `gofmt`-formatted, doc comments on every exported identifier, no
