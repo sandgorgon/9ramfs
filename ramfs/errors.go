@@ -37,6 +37,7 @@ var (
 	ErrBadOffset  = &Error{"bad offset", syscall.EINVAL}
 	ErrTooBig     = &Error{"file too large", syscall.EFBIG}
 	ErrDirSeek    = &Error{"bad offset in directory read", syscall.EINVAL}
+	ErrDirBuffer  = &Error{"read count too small for a directory entry", syscall.EINVAL}
 	ErrWstatField = &Error{"wstat cannot change this field", syscall.EPERM}
 	ErrDirMode    = &Error{"cannot change a file into a directory or back", syscall.EINVAL}
 	ErrDirLength  = &Error{"cannot set the length of a directory", syscall.EISDIR}
