@@ -8,6 +8,8 @@ once a first tagged release is cut.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-11
+
 ### Changed
 
 - `9ramfs -version` reports the module version for a `go install`
@@ -55,5 +57,6 @@ The first release.
   tests) and a release workflow that publishes binaries for Linux and
   macOS.
 
-[Unreleased]: https://github.com/sandgorgon/9ramfs/compare/v0.1.0...develop
+[Unreleased]: https://github.com/sandgorgon/9ramfs/compare/v0.1.1...develop
+[0.1.1]: https://github.com/sandgorgon/9ramfs/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/sandgorgon/9ramfs/releases/tag/v0.1.0
