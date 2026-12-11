@@ -156,13 +156,18 @@ type file struct {          // one per fid; implements server.Cloner
 - **Locking:** the whole tree is guarded by one `sync.RWMutex`, as in
   memfs. Measure before going finer-grained. `file.mu` guards only
   per-fid state.
-- **Fid state:** a second Open, and Create or Symlink through an open
-  fid, are refused. Read and Write on a fid that is not open are
-  refused. The server does not check any of this (§1). Walking or
-  cloning *from* an open fid is allowed, although 9P2000 forbids it:
-  the new fid shares no state with the open one, and 9p's `ns.FromFid`
-  (how 9sh grafts 9ramfs in) can clone a directory fid it has already
-  listed, so refusing would only break family clients.
+- **Fid state:** Create or Symlink through an open fid is refused, and
+  Read and Write on a fid that is not open are refused. The server does
+  not check any of this (§1). Two things 9P2000 forbids are allowed,
+  because the released 9sh (v0.22.2) does them, as the e2e tests showed:
+  - *Walking or cloning from an open fid.* 9sh's recursive `cp` clones
+    a directory fid it has already opened, through 9p's `ns.FromFid`.
+    The new fid shares no state with the open one.
+  - *Opening an open fid again.* 9sh's `cp` opens the File that Create
+    just returned (already open) with `OWRITE|OTRUNC`. The second open
+    replaces the mode as if the fid had been closed and reopened:
+    OTRUNC applies, ORCLOSE from either open is kept, the fid's own
+    DMEXCL open does not block it, and the open is not counted twice.
 - **Create** returns a File that is already open in the requested mode,
   with ORCLOSE, DMEXCL and `opens` applied.
 - **Storage:** one `[]byte` per file. Chunked storage is a later
@@ -175,7 +180,9 @@ type file struct {          // one per fid; implements server.Cloner
   within one directory, as 9P2000 requires. A replaced target that is
   still open behaves like an unlinked open file.
 - **WStat is all-or-nothing:** every field is validated before any is
-  applied. A wstat with every field set to "don't touch" succeeds and
+  applied. Type, Dev and Qid may be "don't touch", their current values,
+  or zero: 9sh's `mv` sends a Go zero Stat with only Mode, the times and
+  Length set to "don't touch". A wstat with every field set to "don't touch" succeeds and
   does nothing (the sync convention). Mode, mtime, length and name are
   applied. gid can be changed only with `-perm` off, or by the owner.
 - **Times and muid:** atime on read; mtime, muid and qid.version on
@@ -321,7 +328,11 @@ so anything that a dotfile binds is available. Extra arguments become
    feeds the SIGUSR1 line; Stats walks the tree, and phase 4 replaces
    it with running counters for the limits.
 3. **Proof with the family's own clients**, as automated end-to-end
-   tests where the tools allow:
+   tests where the tools allow. These live in `e2e/`, a separate module
+   so it can depend on 9sh and 9vcs (pinned to their releases) while
+   9ramfs itself does not; the tests build 9sh, 9ramfs and 9pc as Go
+   tools and run them as real processes. **Automated parts done;** they
+   found three 9sh behaviours 9ramfs now accepts (§4.1, §4.2).
    - A 9sh script binds 9ramfs, copies a host tree in and out with
      `cp`, and compares it byte for byte.
    - 9vcs `fsx` round-trip through 9sh's namespace: Put, WriteAtomic,

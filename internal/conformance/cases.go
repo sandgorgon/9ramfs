@@ -104,15 +104,8 @@ func testFidState(e *env) {
 	c := e.dial("alice")
 	c.put("a", "x")
 
-	fid := c.walk("a")
-	_, _, err := fid.Open(p9.OREAD)
-	e.ok(err, "first open")
-	_, _, err = fid.Open(p9.OREAD)
-	e.fail(err, "second open of the same fid")
-	fid.Clunk()
-
 	dir := c.walk("")
-	_, _, err = dir.Open(p9.OREAD)
+	_, _, err := dir.Open(p9.OREAD)
 	e.ok(err, "open the root")
 	_, _, err = dir.Create("b", 0o644, p9.OWRITE)
 	e.fail(err, "create through an open fid")
@@ -134,6 +127,39 @@ func testFidState(e *env) {
 	e.fail(err, "open a directory for writing")
 	_, err = c.c.Open("", p9.OREAD|p9.OTRUNC)
 	e.fail(err, "open a directory with OTRUNC")
+}
+
+// testReopen checks a second open of an open fid, which 9P2000 forbids
+// but 9sh's cp does: it opens the file Create just returned with
+// OWRITE|OTRUNC. The reopen replaces the mode, keeps ORCLOSE, is not
+// blocked by the fid's own exclusive open, and leaks no open.
+func testReopen(e *env) {
+	c := e.dial("alice")
+	c.put("a", "old contents")
+
+	fid := c.walk("a")
+	_, _, err := fid.Open(p9.OREAD)
+	e.ok(err, "first open")
+	_, _, err = fid.Open(p9.OWRITE | p9.OTRUNC)
+	e.ok(err, "reopen for writing with OTRUNC")
+	fid.Clunk()
+	e.eq(c.get("a"), "", "contents after the reopen with OTRUNC")
+
+	dir := c.walk("")
+	_, _, err = dir.Create("excl", p9.DMEXCL|0o644, p9.OWRITE)
+	e.ok(err, "create an exclusive file")
+	_, _, err = dir.Open(p9.OWRITE | p9.OTRUNC)
+	e.ok(err, "reopen the created exclusive file through the same fid")
+	dir.Clunk()
+	c.open("excl", p9.OREAD).Close() // the exclusive open was released
+
+	dir = c.walk("")
+	_, _, err = dir.Create("tmp", 0o644, p9.OWRITE|p9.ORCLOSE)
+	e.ok(err, "create with ORCLOSE")
+	_, _, err = dir.Open(p9.OWRITE)
+	e.ok(err, "reopen without ORCLOSE")
+	dir.Clunk()
+	e.eq(c.exists("tmp"), false, "ORCLOSE file exists after clunk")
 }
 
 func testCloneIndependent(e *env) {
@@ -443,6 +469,28 @@ func testWStatEchoedStat(e *env) {
 	got := c.stat("b")
 	e.eq(got.Mode&0o777, p9.Mode(0o600), "mode")
 	e.eq(c.get("b"), "x", "contents")
+}
+
+// testWStatZeroIdentityFields checks the stat 9sh's mv sends for a
+// rename: a Go zero Stat with Mode, Atime, Mtime and Length set to
+// "don't touch" and Type, Dev and Qid left at zero.
+func testWStatZeroIdentityFields(e *env) {
+	c := e.dial("alice")
+	c.put("a", "x")
+	st := p9.Stat{
+		Mode:   p9.Mode(^uint32(0)),
+		Atime:  ^uint32(0),
+		Mtime:  ^uint32(0),
+		Length: ^uint64(0),
+		Name:   "b",
+	}
+	e.ok(c.wstat("a", st), "rename with zero type, dev and qid")
+	e.eq(c.list(""), []string{"b"}, "root entries")
+	e.eq(c.get("b"), "x", "contents")
+
+	st.Name = ""
+	st.Qid.Path = 12345678
+	e.fail(c.wstat("b", st), "wstat with a different, nonzero qid path")
 }
 
 func testUnlinkedWhileOpen(e *env) {

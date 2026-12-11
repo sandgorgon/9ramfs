@@ -21,8 +21,10 @@
 //   - ORCLOSE removes a file when its fid is closed, DMAPPEND makes
 //     every write append, and DMEXCL allows one open at a time.
 //   - Symlinks can be created over 9P2000.u (server.SymlinkFile).
-//   - A fid cannot be opened twice or used to create once it is open,
-//     but walking or cloning from an open fid is allowed (see Walk).
+//   - A fid cannot be used to create once it is open. 9P2000 also
+//     forbids opening a fid twice and walking from an open fid; this
+//     server allows both, because 9-family clients do them (see
+//     file.Open and file.Walk).
 //
 // Errors are *Error values that carry an errno.
 package ramfs
