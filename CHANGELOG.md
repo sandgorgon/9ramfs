@@ -8,6 +8,13 @@ once a first tagged release is cut.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-11
+
+### Changed
+
+- The end-to-end tests run against 9sh v0.26.1, 9ed v0.19.0 and
+  tui v0.20.0. Nothing in 9ramfs itself changes.
+
 ## [0.1.1] - 2026-12-11
 
 ### Changed
@@ -57,6 +64,7 @@ The first release.
   tests) and a release workflow that publishes binaries for Linux and
   macOS.
 
-[Unreleased]: https://github.com/sandgorgon/9ramfs/compare/v0.1.1...develop
+[Unreleased]: https://github.com/sandgorgon/9ramfs/compare/v0.1.2...develop
+[0.1.2]: https://github.com/sandgorgon/9ramfs/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/sandgorgon/9ramfs/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/sandgorgon/9ramfs/releases/tag/v0.1.0
