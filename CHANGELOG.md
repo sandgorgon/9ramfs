@@ -8,6 +8,20 @@ once a first tagged release is cut.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-11
+
+### Changed
+
+- `9ramfs -version` reports the module version for a `go install`
+  build instead of `dev`.
+- Requires 9p v0.12.3 and 9auth v0.2.1, documentation releases:
+  nothing in 9ramfs changes.
+- The end-to-end tests run against 9sh v0.25.0, 9ed v0.18.3 and
+  9vcs v0.2.2.
+- Release notes come from this CHANGELOG.
+- The README points new users at the quick start and 9auth's guide, and
+  describes the rest of the 9 family.
+
 ## [0.1.0] - 2026-12-11
 
 The first release.
@@ -43,5 +57,6 @@ The first release.
   tests) and a release workflow that publishes binaries for Linux and
   macOS.
 
-[Unreleased]: https://github.com/sandgorgon/9ramfs/compare/v0.1.0...develop
+[Unreleased]: https://github.com/sandgorgon/9ramfs/compare/v0.1.1...develop
+[0.1.1]: https://github.com/sandgorgon/9ramfs/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/sandgorgon/9ramfs/releases/tag/v0.1.0

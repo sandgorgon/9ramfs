@@ -56,10 +56,19 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
+
+      - name: Write release notes from the CHANGELOG
+        run: |
+          prev=$(git tag --sort=-v:refname | grep -A1 -x "$GITHUB_REF_NAME" | sed -n 2p)
+          python3 .github/scripts/release-notes.py "$GITHUB_REF_NAME" $prev > notes.md
 
       - name: Create release
         env:
@@ -68,4 +77,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.tar.gz.sha256 \
             --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" \
-            --generate-notes
+            --notes-file notes.md

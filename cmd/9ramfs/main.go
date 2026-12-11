@@ -121,7 +121,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, statsReq 
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
 	if *showVersion {
-		fmt.Fprintln(stdout, "9ramfs "+version)
+		fmt.Fprintln(stdout, "9ramfs "+versionString())
 		return nil
 	}
 	if *showFingerprint {

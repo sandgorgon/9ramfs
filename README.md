@@ -27,6 +27,13 @@ go install github.com/sandgorgon/9ramfs/cmd/9ramfs@latest
 
 or download a binary from the [releases](https://github.com/sandgorgon/9ramfs/releases/latest).
 
+New to 9ramfs? The [Quick start](#quick-start) and [Recipes](#recipes)
+cover everyday use; [Flags](#flags) and the sections after it are the
+reference. Serving other machines with `-tls` uses 9auth identities,
+which [9auth's guide](https://github.com/sandgorgon/9auth/blob/master/docs/GUIDE.md)
+explains. Changes are in the [CHANGELOG](CHANGELOG.md); to work on
+9ramfs itself, read [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Quick start
 
 Start it:
@@ -212,6 +219,33 @@ go test -run='^$' -fuzz='^FuzzModel$' -fuzztime=30s ./ramfs
   over `-tls`, and errnos reaching 9vcs. All but the last two run
   again under `-perm`, so no client depends on permissions being
   ignored.
+
+<!-- 9-family:start (the same text is in every 9-family README; edit all of them together) -->
+## The 9 family
+
+This repository is one of a set of programs and libraries that bring
+Plan 9's ideas (everything is a file, a per-process namespace built
+with `bind`, and the 9P protocol between programs and machines) to an
+ordinary Linux or macOS terminal. Each one is useful alone.
+
+| Repository | What it is |
+|---|---|
+| [9sh](https://github.com/sandgorgon/9sh) | A login shell with a per-process namespace and the kyu scripting language. The others meet in its namespace. **Start here.** |
+| [9mux](https://github.com/sandgorgon/9mux) | A terminal multiplexer whose panes can also browse a 9P server: files, 9sh's jobs, its history. |
+| [9ed](https://github.com/sandgorgon/9ed) | A text editor that shows a file as cards (functions, sections) and reads and writes through 9sh's namespace. |
+| [9vcs](https://github.com/sandgorgon/9vcs) | Version control for a small team, built on 9P, with no hosting platform. |
+| [9ramfs](https://github.com/sandgorgon/9ramfs) | An in-memory 9P file server: scratch space to bind into 9sh or share with another machine. |
+| [9p](https://github.com/sandgorgon/9p) | The Go library for the 9P protocol that all of them use (client, server, namespaces), plus the small `9pc` and `9ps` tools. |
+| [9auth](https://github.com/sandgorgon/9auth) | The Go library for the identity and peer trust they share for mutual TLS between machines. |
+| [tui](https://github.com/sandgorgon/tui) | The Go terminal-UI library that 9sh, 9mux and 9ed are drawn with. |
+
+**Getting started:** install 9sh first and read its
+[guide](https://github.com/sandgorgon/9sh/blob/master/docs/guide.md),
+then add the others as you need them. Use the latest release of each:
+they talk to each other over 9P, and not every mix of old and new
+releases works together (9vcs v0.2, for example, needs 9sh v0.24.0 or
+later to find a repository through 9sh's namespace).
+<!-- 9-family:end -->
 
 ## License
 
