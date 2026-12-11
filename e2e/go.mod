@@ -9,10 +9,10 @@ require (
 )
 
 require (
-	github.com/sandgorgon/9auth v0.1.0 // indirect
+	github.com/sandgorgon/9auth v0.2.0 // indirect
 	github.com/sandgorgon/9ed v0.18.1 // indirect
 	github.com/sandgorgon/9ramfs v0.0.0 // indirect
-	github.com/sandgorgon/9sh v0.24.0 // indirect
+	github.com/sandgorgon/9sh v0.24.2 // indirect
 )
 
 tool (
