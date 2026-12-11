@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [master, develop, "release/**", "hotfix/**"]
+  pull_request:
+    branches: [master, develop]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Dependencies are only 9p and 9auth
+        run: |
+          deps=$(go list -m -f '{{if not .Main}}{{.Path}}{{end}}' all | sed '/^$/d' | sort)
+          extra=$(echo "$deps" | grep -vxE 'github.com/sandgorgon/(9p|9auth)' || true)
+          if [ -n "$extra" ]; then
+            echo "9ramfs depends only on the standard library, 9p and 9auth. Also found:"
+            echo "$extra"
+            exit 1
+          fi
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "The following files are not gofmt'd:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Test (race detector)
+        run: go test -race ./...
+
+      - name: Fuzz smoke test
+        run: go test -run='^$' -fuzz='^FuzzModel$' -fuzztime=30s ./ramfs
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: e2e/go.mod
+
+      - name: Vet
+        working-directory: e2e
+        run: go vet ./...
+
+      - name: End-to-end tests (9sh, 9vcs, 9ed, 9pc)
+        working-directory: e2e
+        run: go test ./...
