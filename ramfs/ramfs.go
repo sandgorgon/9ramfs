@@ -21,6 +21,9 @@
 //   - ORCLOSE removes a file when its fid is closed, DMAPPEND makes
 //     every write append, and DMEXCL allows one open at a time.
 //   - Symlinks can be created over 9P2000.u (server.SymlinkFile).
+//   - Options can limit the total bytes of file data and the number of
+//     files; going over either is an error with errno ENOSPC, and a
+//     file removed while open counts until its last fid closes it.
 //   - A fid cannot be used to create once it is open. 9P2000 also
 //     forbids opening a fid twice and walking from an open fid; this
 //     server allows both, because 9-family clients do them (see
@@ -59,6 +62,22 @@ type Options struct {
 	// Now returns the current time. Nil means time.Now. Tests set it
 	// to control timestamps.
 	Now func() time.Time
+
+	// MaxBytes limits the total length of all file data, counting
+	// files that were removed but are still open. A write, truncation
+	// or seed that would go over it fails with ErrNoSpace. 0 means no
+	// limit.
+	//
+	// The limit counts file lengths. The memory used can be higher:
+	// a growing file may hold up to twice its length while it grows,
+	// and every entry has a small fixed cost (see MaxFiles).
+	MaxBytes int64
+
+	// MaxFiles limits the number of files, directories and symlinks,
+	// not counting the root but counting files that were removed but
+	// are still open. A create or seed that would go over it fails
+	// with ErrTooMany. 0 means no limit.
+	MaxFiles int
 }
 
 // FS is an in-memory filesystem. Make one with New; it is safe for
@@ -66,17 +85,21 @@ type Options struct {
 type FS struct {
 	identity func(ctx context.Context, uname, aname string) (string, error)
 	now      func() time.Time
+	maxBytes int64
+	maxFiles int
 
-	// mu guards the whole tree: every node field except atime, and
-	// nextPath.
+	// mu guards the whole tree (every node field except atime),
+	// nextPath and the usage counters.
 	mu       sync.RWMutex
 	root     *node
 	nextPath uint64
+	bytes    int64 // file data held, including removed files still open
+	files    int   // nodes held, not counting the root
 }
 
 // New returns a filesystem holding an empty root directory.
 func New(o Options) *FS {
-	fs := &FS{identity: o.Identity, now: o.Now}
+	fs := &FS{identity: o.Identity, now: o.Now, maxBytes: o.MaxBytes, maxFiles: o.MaxFiles}
 	if fs.now == nil {
 		fs.now = time.Now
 	}
@@ -85,7 +108,56 @@ func New(o Options) *FS {
 		owner = "none"
 	}
 	fs.root = fs.newNode("/", p9.DMDIR|0o755, owner, owner, nil)
+	fs.files = 0 // the root is not counted
 	return fs
+}
+
+// Usage reports what counts against the limits in Options: the bytes
+// of file data and the number of files, directories and symlinks (not
+// the root), both including files removed but still open.
+func (fs *FS) Usage() (bytes int64, files int) {
+	fs.mu.RLock()
+	defer fs.mu.RUnlock()
+	return fs.bytes, fs.files
+}
+
+// checkNewNode reports whether one more node fits under MaxFiles. The
+// caller holds mu.
+func (fs *FS) checkNewNode() error {
+	if fs.maxFiles > 0 && fs.files >= fs.maxFiles {
+		return ErrTooMany
+	}
+	return nil
+}
+
+// checkLen reports whether n's data can become size bytes long under
+// MaxBytes. The caller holds mu.
+func (fs *FS) checkLen(n *node, size int64) error {
+	grow := size - int64(len(n.data))
+	if grow > 0 && fs.maxBytes > 0 && fs.bytes+grow > fs.maxBytes {
+		return ErrNoSpace
+	}
+	return nil
+}
+
+// setData replaces n's data with b and updates the byte count. Callers
+// check growth with checkLen first. The caller holds mu.
+func (fs *FS) setData(n *node, b []byte) {
+	fs.bytes += int64(len(b)) - int64(len(n.data))
+	n.data = b
+}
+
+// release frees an unlinked node once no fid has it open: its data no
+// longer counts against MaxBytes, nor the node against MaxFiles.
+// Unopened fids that still hold it can only stat it. The caller holds
+// mu.
+func (fs *FS) release(n *node) {
+	if !n.unlinked || n.opens > 0 || n.released {
+		return
+	}
+	n.released = true
+	fs.setData(n, nil)
+	fs.files--
 }
 
 // Attach returns the root directory, acting as the user that Identity
@@ -128,15 +200,18 @@ type node struct {
 
 	parent   *node // nil for the root and for unlinked nodes
 	unlinked bool  // removed or replaced; still reachable from open fids
+	released bool  // unlinked and closed by every fid: no longer counted
 	opens    int   // fids that have the node open
 }
 
 func (n *node) isDir() bool { return n.kids != nil }
 
 // newNode makes a node under parent (nil for the root) and links it
-// in. The caller holds mu for writing, except in New.
+// in. Callers check MaxFiles with checkNewNode first. The caller holds
+// mu for writing, except in New.
 func (fs *FS) newNode(name string, perm p9.Mode, uid, gid string, parent *node) *node {
 	fs.nextPath++
+	fs.files++
 	now := fs.nowSecs()
 	n := &node{
 		name: name,
@@ -190,13 +265,15 @@ func (fs *FS) modified(n *node, user string) {
 	n.qid.Version++
 }
 
-// unlink takes n out of its directory. Fids that hold it keep working.
+// unlink takes n out of its directory. Fids that have it open keep
+// working; once none do, it is released.
 func (fs *FS) unlink(n *node, user string) {
 	p := n.parent
 	delete(p.kids, n.name)
 	fs.modified(p, user)
 	n.parent = nil
 	n.unlinked = true
+	fs.release(n)
 }
 
 // stat returns n's directory entry. The caller holds mu.
