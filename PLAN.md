@@ -346,8 +346,11 @@ test `Test9shDashC` covers both.
    - 9vcs `fsx` round-trip through 9sh's namespace: Put, WriteAtomic,
      Lock contention, the CAS ref test.
    - `9pc put`/`get` over the unix socket.
-   - Checked by hand: 9ed opens and saves a file under the bind; a 9mux
-     browse preset.
+   - 9ed opens and saves a file under the bind: automated in
+     `Test9edSavesThrough9sh` (9ed on a pty, edited and saved through
+     its 9P `/ctl`). It found that 9ed's save set the file's times to
+     1970, fixed in 9ed v0.18.1 (sandgorgon/9ed#110).
+   - Checked by hand: a 9mux browse preset.
    - The 9sh `-c` PR (§6.3) lands here. **Done** (9sh v0.23.0, which
      the e2e module requires).
 4. **Hardening:**
