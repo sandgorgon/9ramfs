@@ -35,7 +35,10 @@ const (
 //
 // Type, Dev, Qid, Uid and Muid cannot be changed, but a value equal to
 // the current one is accepted as no change, so a client can send back
-// a stat it read with only some fields edited.
+// a stat it read with only some fields edited. Zero values for Type,
+// Dev and Qid are also taken as no change: 9sh's mv sends a Go zero
+// Stat with only the "don't touch" fields it knows about set, and other
+// servers accept that.
 //
 // A wstat with every field "don't touch" succeeds and changes nothing:
 // it is the 9P2000 way to ask for a sync.
@@ -48,11 +51,12 @@ func (f *file) WStat(ctx context.Context, st p9.Stat) error {
 	}
 
 	// Validate everything first.
-	qidKept := st.Qid.Type == p9.QidType(^uint8(0)) && st.Qid.Version == ^uint32(0) && st.Qid.Path == ^uint64(0)
+	allOnes := p9.Qid{Type: p9.QidType(^uint8(0)), Version: ^uint32(0), Path: ^uint64(0)}
+	qidKept := st.Qid == allOnes || st.Qid == p9.Qid{} || st.Qid.Path == n.qid.Path
 	switch {
 	case st.Type != keepType && st.Type != 0,
 		st.Dev != keepDev && st.Dev != 0,
-		!qidKept && st.Qid.Path != n.qid.Path,
+		!qidKept,
 		st.Uid != "" && st.Uid != n.uid,
 		st.Muid != "" && st.Muid != n.muid:
 		return ErrWstatField

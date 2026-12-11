@@ -89,24 +89,38 @@ func (f *file) checkNotOpen() error {
 	return nil
 }
 
+// Open opens the fid in mode.
+//
+// 9P2000 says a fid can be opened only once; this server lets a second
+// Open on an open fid succeed and replace its mode, as if the fid had
+// been closed and opened again: OTRUNC applies, an ORCLOSE from either
+// open is kept, and the fid's own exclusive (DMEXCL) open does not
+// block it. 9sh's cp opens the file that Create just returned (already
+// open, per 9P) for writing, and other servers allow it.
 func (f *file) Open(ctx context.Context, mode p9.Mode) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.open {
-		return ErrOpen
-	}
 	f.fs.mu.Lock()
 	defer f.fs.mu.Unlock()
-	if err := f.fs.open(f.n, mode, f.user); err != nil {
+	if err := f.fs.open(f.n, mode, f.user, f.open); err != nil {
 		return err
+	}
+	if f.open {
+		mode |= f.mode & p9.ORCLOSE
+		f.snap = nil
 	}
 	f.open, f.mode = true, mode
 	return nil
 }
 
 // open checks that n can be opened in mode, applies OTRUNC, and counts
-// the open. The caller holds mu for writing.
-func (fs *FS) open(n *node, mode p9.Mode, user string) error {
+// the open; reopen means the fid already has n open, so it is not
+// counted again. The caller holds mu for writing.
+func (fs *FS) open(n *node, mode p9.Mode, user string, reopen bool) error {
+	others := n.opens
+	if reopen {
+		others--
+	}
 	switch {
 	case n.unlinked:
 		return ErrNotExist
@@ -114,14 +128,16 @@ func (fs *FS) open(n *node, mode p9.Mode, user string) error {
 		return ErrSymlink
 	case n.isDir() && (canWrite(mode) || mode&p9.OTRUNC != 0):
 		return ErrIsDir
-	case n.perm&p9.DMEXCL != 0 && n.opens > 0:
+	case n.perm&p9.DMEXCL != 0 && others > 0:
 		return ErrLocked
 	}
 	if mode&p9.OTRUNC != 0 {
 		n.data = nil
 		fs.modified(n, user)
 	}
-	n.opens++
+	if !reopen {
+		n.opens++
+	}
 	return nil
 }
 
