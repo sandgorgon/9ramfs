@@ -308,9 +308,8 @@ so anything that a dotfile binds is available. Extra arguments become
 ## 7. Phases
 
 0. **9p PR §6.1:** fid cleanup on hangup and `Tversion`, Tread clamp,
-   shared unix listener. **In review:** sandgorgon/9p#10. Until it is
-   released, 9ramfs's go.mod uses a `replace` pointing at the local 9p
-   checkout.
+   shared unix listener. **Done:** sandgorgon/9p#10, released in 9p
+   v0.11.0, which 9ramfs requires.
 1. **`ramfs` core and conformance tests:** everything in §4.2 except
    limits and `-perm`. (DMEXCL and DMAPPEND turned out to be a few
    lines each, so they moved here from phase 4.) **Done.**
