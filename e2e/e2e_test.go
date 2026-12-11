@@ -364,3 +364,54 @@ func Test9pc(t *testing.T) {
 		t.Errorf("ls / = %q", ls)
 	}
 }
+
+// Test9shDashC checks the one-line copy from bash that PLAN.md §2
+// describes: a dotfile binds 9ramfs, and 9sh -c copies a file in and
+// out. A failed copy exits 1 with the error on stderr, whether the call
+// ends in ? or is simply the program's final value.
+func Test9shDashC(t *testing.T) {
+	sock := startRamfs(t)
+	h := home(t, `bind dial("unix:`+sock+`"), /n/ram`+"\n")
+	work := t.TempDir()
+	writeTree(t, work, map[string][]byte{"report.txt": []byte("report body\n")})
+
+	dashC := func(program string) (stdout, stderr string, status int) {
+		t.Helper()
+		cmd := exec.Command(bin.sh, "-c", program)
+		cmd.Dir = work
+		cmd.Env = env(h)
+		var o, e strings.Builder
+		cmd.Stdout, cmd.Stderr = &o, &e
+		err := cmd.Run()
+		var ee *exec.ExitError
+		switch {
+		case errors.As(err, &ee):
+			status = ee.ExitCode()
+		case err != nil:
+			t.Fatalf("9sh -c %q: %v", program, err)
+		}
+		return o.String(), e.String(), status
+	}
+
+	for _, program := range []string{
+		`cp(/local/report.txt, /n/ram/report.txt)?`,
+		`cp(/n/ram/report.txt, /local/back.txt)?`,
+	} {
+		if out, errOut, status := dashC(program); status != 0 {
+			t.Fatalf("9sh -c %q: exit %d\nstdout: %s\nstderr: %s", program, status, out, errOut)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(work, "back.txt")); err != nil || string(b) != "report body\n" {
+		t.Errorf("back.txt = %q, %v; want the report", b, err)
+	}
+
+	for _, program := range []string{
+		`cp(/n/ram/nothere, /local/x)?`,
+		`cp(/n/ram/nothere, /local/x)`,
+	} {
+		out, errOut, status := dashC(program)
+		if status != 1 || out != "" || !strings.Contains(errOut, "does not exist") {
+			t.Errorf("9sh -c %q: exit %d, stdout %q, stderr %q; want exit 1, no output and the error on stderr", program, status, out, errOut)
+		}
+	}
+}

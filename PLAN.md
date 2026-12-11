@@ -86,8 +86,9 @@ access from other machines.
    bind dial("unix:/run/user/1000/9ramfs.sock"), /n/ram
    cp(/home/me/report.pdf, /n/ram/report.pdf)
    ```
-   `9sh SCRIPT ARGS` runs a script with no prompt. The new `9sh -c`
-   flag (§6.3) makes this a one-liner from bash.
+   `9sh SCRIPT ARGS` runs a script with no prompt, and `9sh -c` (§6.3,
+   9sh v0.23.0) makes it a one-liner from bash:
+   `9sh -c 'cp(/local/report.pdf, /n/ram/report.pdf)?'`.
 2. **From another machine:** that machine's 9sh dials 9ramfs's `-tls`
    listener (mutual TLS with 9auth), binds it and uses `cp`.
 3. **9pc:** `9pc -net unix -addr $XDG_RUNTIME_DIR/9ramfs.sock put local remote`.
@@ -159,7 +160,7 @@ type file struct {          // one per fid; implements server.Cloner
 - **Fid state:** Create or Symlink through an open fid is refused, and
   Read and Write on a fid that is not open are refused. The server does
   not check any of this (§1). Two things 9P2000 forbids are allowed,
-  because the released 9sh (v0.22.2) does them, as the e2e tests showed:
+  because 9sh (v0.22.2 and v0.23.0) does them, as the e2e tests showed:
   - *Walking or cloning from an open fid.* 9sh's recursive `cp` clones
     a directory fid it has already opened, through 9p's `ns.FromFid`.
     The new fid shares no state with the open one.
@@ -312,6 +313,13 @@ It shares its startup path with `SCRIPT` mode (dotfiles, `ns/` binds),
 so anything that a dotfile binds is available. Extra arguments become
 `args`, as they do for scripts.
 
+**Done:** sandgorgon/9sh#28, released in 9sh v0.23.0. The same release
+(sandgorgon/9sh#29) makes a script or `-c` program whose final value is
+an error exit 1 and print the error to stderr; before, it printed the
+error to stdout and exited 0. Errors from earlier statements are still
+values, so a multi-step program should end each step in `?`. The e2e
+test `Test9shDashC` covers both.
+
 ## 7. Phases
 
 0. **9p PR §6.1:** fid cleanup on hangup and `Tversion`, Tread clamp,
@@ -340,7 +348,8 @@ so anything that a dotfile binds is available. Extra arguments become
    - `9pc put`/`get` over the unix socket.
    - Checked by hand: 9ed opens and saves a file under the bind; a 9mux
      browse preset.
-   - The 9sh `-c` PR (§6.3) lands here.
+   - The 9sh `-c` PR (§6.3) lands here. **Done** (9sh v0.23.0, which
+     the e2e module requires).
 4. **Hardening:**
    - Limits and `-perm`.
    - `-race` stress: concurrent create, rename, remove and readdir.

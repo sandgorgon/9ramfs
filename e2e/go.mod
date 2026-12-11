@@ -10,7 +10,7 @@ require (
 require (
 	github.com/sandgorgon/9auth v0.1.0 // indirect
 	github.com/sandgorgon/9ramfs v0.0.0 // indirect
-	github.com/sandgorgon/9sh v0.22.2 // indirect
+	github.com/sandgorgon/9sh v0.23.0 // indirect
 	github.com/sandgorgon/tui v0.19.0 // indirect
 )
 
