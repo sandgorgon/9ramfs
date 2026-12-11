@@ -374,7 +374,18 @@ test `Test9shDashC` covers both.
      0444 temp file this way); a reopen is checked like any open. Off
      by default; the e2e tests run every family client under `-perm`
      too.
-   - `-race` stress: concurrent create, rename, remove and readdir.
+   - `-race` stress: **done.** `ramfs/stress_test.go` runs 8 seeded
+     goroutines of mixed operations (create with ORCLOSE/DMEXCL,
+     mkdir, open/OTRUNC, read/write, rename over, wstat length, remove,
+     paged readdir, `..`) on a tiny shared tree, with and without
+     limits and `-perm`; `stress_wire_test.go` does the same over 9P
+     with connections dropped while holding open files. Afterwards a
+     checker walks the tree: links, unique qid paths, no opens left,
+     counters equal to the tree. Every Rerror over the wire must be
+     one of ramfs's own errors. It found that a directory read at a
+     bad offset or with a too-small count returned an untyped server
+     error; ramfs now encodes directory reads itself and returns
+     `ErrDirSeek`/`ErrDirBuffer`.
    - A fuzz test that drives random op sequences against a simple model.
    - 9P2000.u completion (§6.2) and the 9vcs `Lock` follow-up, if they
      have not landed already.

@@ -3,7 +3,6 @@ package ramfs
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	iofs "io/fs"
 	"sync"
@@ -268,38 +267,41 @@ func TestSymlinkOnUnopenedFidOnly(t *testing.T) {
 // TestConcurrentSmoke runs creates, writes, reads, renames, listings
 // and removes from many goroutines at once; it is meant for -race. The
 // full stress test with a model comes in phase 4.
-func TestConcurrentSmoke(t *testing.T) {
+
+// Directory reads give the filesystem's own errors: a bad offset is
+// ErrDirSeek, a count too small for one entry is ErrDirBuffer, and a
+// zero count reads nothing.
+func TestDirReadErrors(t *testing.T) {
 	fs := New(Options{})
-	root := attach(t, fs, "alice")
-	var wg sync.WaitGroup
-	for g := range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := range 200 {
-				name := fmt.Sprintf("g%d-%d", g, i%5)
-				dir := walk(t, root)
-				nf, err := dir.Create(ctx, name, 0o644, p9.ORDWR)
-				if err == nil {
-					f := nf.(*file)
-					f.Write(ctx, int64(i), []byte("data"))
-					f.Read(ctx, 0, make([]byte, 16))
-					st := nulldirStat()
-					st.Name = name + "-r"
-					f.WStat(ctx, st)
-					f.Close()
-				}
-				ls := walk(t, root)
-				if ls.Open(ctx, p9.OREAD) == nil {
-					ls.Read(ctx, 0, make([]byte, 8192))
-					ls.Close()
-				}
-				if r, err := root.Walk(ctx, name+"-r"); err == nil {
-					r.Remove(ctx)
-					r.Close()
-				}
-			}
-		}()
+	root := attach(t, fs, "u")
+	for _, name := range []string{"a", "b"} {
+		create(t, root, name, 0o644, p9.OREAD).Close()
 	}
-	wg.Wait()
+	d := walk(t, root)
+	if err := d.Open(ctx, p9.OREAD); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := d.Read(ctx, 0, nil); n != 0 || err != nil {
+		t.Errorf("zero-count read = %d, %v; want 0, nil", n, err)
+	}
+	if _, err := d.Read(ctx, 0, make([]byte, 10)); !errors.Is(err, ErrDirBuffer) {
+		t.Errorf("10-byte read: %v, want ErrDirBuffer", err)
+	}
+	buf := make([]byte, 8192)
+	n, err := d.Read(ctx, 0, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := int64(len(stat(t, walk(t, root, "a")).Marshal()))
+	for _, off := range []int64{1, one - 1, int64(n) + 1, 1 << 40} {
+		if _, err := d.Read(ctx, off, buf); !errors.Is(err, ErrDirSeek) {
+			t.Errorf("read at offset %d: %v, want ErrDirSeek", off, err)
+		}
+	}
+	if m, err := d.Read(ctx, one, buf); err != nil || int64(m) != int64(n)-one {
+		t.Errorf("read at the second entry = %d, %v; want %d bytes", m, err, int64(n)-one)
+	}
+	if _, err := d.Read(ctx, int64(n), buf); err != io.EOF {
+		t.Errorf("read at the end: %v, want io.EOF", err)
+	}
 }

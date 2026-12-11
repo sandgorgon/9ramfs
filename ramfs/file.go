@@ -292,7 +292,7 @@ func (f *file) Read(ctx context.Context, offset int64, p []byte) (int, error) {
 			return 0, ErrDirSeek
 		}
 		n.atime.Store(f.fs.nowSecs())
-		return server.MarshalDirVersion(f.snap, offset, p, server.UnixFromContext(ctx))
+		return readDir(f.snap, offset, p, server.UnixFromContext(ctx))
 	}
 
 	f.fs.mu.RLock()
@@ -302,6 +302,38 @@ func (f *file) Read(ctx context.Context, offset int64, p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	return copy(p, n.data[offset:]), nil
+}
+
+// readDir fills p with whole directory entries from snap, starting at
+// offset, which must be 0 or fall on the boundary between two entries
+// (as the end of an earlier read does). At the end it returns io.EOF.
+func readDir(snap []p9.Stat, offset int64, p []byte, unix bool) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	var pos int64
+	i := 0
+	for ; i < len(snap) && pos < offset; i++ {
+		pos += int64(len(snap[i].MarshalVersion(unix)))
+	}
+	switch {
+	case pos != offset:
+		return 0, ErrDirSeek
+	case i == len(snap):
+		return 0, io.EOF
+	}
+	n := 0
+	for _, st := range snap[i:] {
+		b := st.MarshalVersion(unix)
+		if n+len(b) > len(p) {
+			break
+		}
+		n += copy(p[n:], b)
+	}
+	if n == 0 {
+		return 0, ErrDirBuffer
+	}
+	return n, nil
 }
 
 func (f *file) Write(ctx context.Context, offset int64, p []byte) (int, error) {
