@@ -31,7 +31,8 @@ and a small daemon around it.
 | The server does not enforce fid state: it allows walk, open and create on an open fid, and a second open | The backend has to refuse these itself |
 | `Tcreate` moves the fid to the new File and never calls `Close` on the directory File | Harmless (the directory fid was not open), but `Create` must return a File that is already open, with ORCLOSE, DMEXCL and the open count already applied |
 
-**9P2000.u is only partly implemented in 9p.** Stat carries
+**9P2000.u was only partly implemented in 9p** (completed in 9p
+v0.12.0; see §6.2 and phase 4). Stat carries
 `extension`, `n_uid`, `n_gid` and `n_muid`, and Tcreate carries
 `extension`. Tattach and Tauth do not carry `n_uname`, and Rerror does
 not carry `errno`. The 9p client and server agree with each other, so
@@ -398,8 +399,19 @@ test `Test9shDashC` covers both.
      ErrLocked, ErrNoSpace, ErrTooMany, ...) to occur. Ten seeded
      mutations of ramfs were all caught; a minute of `-fuzz` found
      nothing.
-   - 9P2000.u completion (§6.2) and the 9vcs `Lock` follow-up, if they
-     have not landed already.
+   - 9P2000.u completion (§6.2): **done.** Released as 9p v0.12.0
+     (errno in Rerror, `n_uname`) and v0.12.1 (relayed directory
+     listings are encoded for the reader's version; a short walk's
+     error matches ENOENT), 9sh v0.24.0 (dials remotes with 9P2000.u so
+     errnos pass through the namespace; `/jobs` and namespace-root
+     listings follow the connection's version) and 9vcs v0.2.0 (`Lock`
+     treats only EEXIST as contention when the error has an errno;
+     `serve` listings follow the connection's version). 9ramfs moved
+     to all three. The wire stress test now requires every Rerror to
+     carry its error's errno, and `e2e/errno_test.go` checks that a
+     held lock is EEXIST while a full 9ramfs (ENOSPC) and a missing
+     directory (ENOENT) reach 9vcs through 9sh as real failures; with
+     9sh v0.23.0 the ENOSPC arrived as contention.
 5. **Remote:** `-tls` with 9auth and identity from the peer name,
    `-tcp` loopback, `-fingerprint`.
 6. **Polish:** README in the family style (badges, packages table,

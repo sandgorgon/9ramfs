@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -18,11 +19,12 @@ import (
 	"github.com/sandgorgon/9p/server"
 )
 
-// ownErrors is the text of every error the filesystem defines: over
-// the wire, an Rerror must carry one of them and nothing else (an
-// untyped error from deeper down would reach clients without errno).
-func ownErrors() map[string]bool {
-	m := map[string]bool{}
+// ownErrors maps the text of every error the filesystem defines to its
+// errno: over the wire, an Rerror must carry one of them, with its
+// errno, and nothing else (an untyped error from deeper down would
+// reach clients without errno).
+func ownErrors() map[string]syscall.Errno {
+	m := map[string]syscall.Errno{}
 	for _, e := range []*Error{
 		ErrNotExist, ErrExist, ErrNotEmpty, ErrNotDir, ErrIsDir, ErrBadName,
 		ErrRoot, ErrOpen, ErrNotOpen, ErrNotReader, ErrNotWriter, ErrBadMode,
@@ -30,7 +32,7 @@ func ownErrors() map[string]bool {
 		ErrDirBuffer, ErrWstatField, ErrDirMode, ErrDirLength, ErrPerm,
 		ErrNotOwner, ErrNoSpace, ErrTooMany,
 	} {
-		m[e.Msg] = true
+		m[e.Msg] = e.Errno
 	}
 	return m
 }
@@ -63,7 +65,7 @@ func dialWire(fs *FS) (*wireConn, error) {
 		defer sc.Close()
 		(&server.Server{FS: fs}).ServeConn(sc)
 	}()
-	c, err := client.NewClient(cc)
+	c, err := client.NewClient(cc, client.WithUnixExtensions())
 	if err != nil {
 		return nil, err
 	}
@@ -84,21 +86,27 @@ type wireWorker struct {
 	conn  *wireConn
 	open  []*client.File
 	conns []*wireConn // every connection made, to wait for at the end
-	own   map[string]bool
+	own   map[string]syscall.Errno
 	hits  [8]int
 }
 
 func (w *wireWorker) pick(s []string) string { return s[w.rng.IntN(len(s))] }
 
 // check accepts nil, EOF and an Rerror that carries one of the
-// filesystem's own messages.
+// filesystem's own messages with that error's errno.
 func (w *wireWorker) check(err error) error {
 	var rerr *p9.RerrorFcall
 	switch {
 	case err == nil, errors.Is(err, io.EOF):
 		return nil
-	case errors.As(err, &rerr) && w.own[rerr.Ename]:
-		return nil
+	case errors.As(err, &rerr):
+		errno, ok := w.own[rerr.Ename]
+		if ok && rerr.Errno == p9.ErrnoToWire(errno) && errors.Is(err, errno) {
+			return nil
+		}
+		if ok {
+			return fmt.Errorf("%q arrived with errno %d, want %d (%v)", rerr.Ename, rerr.Errno, p9.ErrnoToWire(errno), errno)
+		}
 	}
 	return fmt.Errorf("unexpected error %T: %v", err, err)
 }
