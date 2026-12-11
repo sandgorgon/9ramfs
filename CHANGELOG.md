@@ -8,6 +8,11 @@ once a first tagged release is cut.
 
 ## [Unreleased]
 
+### Changed
+
+- The end-to-end tests run against 9sh v0.26.1, 9ed v0.19.0 and
+  tui v0.20.0. Nothing in 9ramfs itself changes.
+
 ## [0.1.1] - 2026-12-11
 
 ### Changed
